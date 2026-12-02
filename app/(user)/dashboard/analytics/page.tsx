@@ -20,13 +20,30 @@ export default async function AnalyticsPage() {
     prisma.campaign.findMany({
       where: { userId: user.id },
       orderBy: { createdAt: "desc" },
-      include: { emails: { select: { status: true } } },
+      select: { id: true, name: true, status: true },
       take: 20,
     }),
     prisma.emailQueue.count({
       where: { campaign: { userId: user.id }, repliedAt: { not: null } },
     }),
   ]);
+
+  const campaignIds = campaigns.map((c) => c.id);
+  const perCampaignCounts =
+    campaignIds.length > 0
+      ? await prisma.emailQueue.groupBy({
+          by: ["campaignId", "status"],
+          where: { campaignId: { in: campaignIds } },
+          _count: { _all: true },
+        })
+      : [];
+
+  const statusMapByCampaign = new Map<string, Record<string, number>>();
+  for (const row of perCampaignCounts) {
+    const map = statusMapByCampaign.get(row.campaignId) ?? {};
+    map[row.status] = row._count._all;
+    statusMapByCampaign.set(row.campaignId, map);
+  }
 
   const counts = Object.fromEntries(
     byStatus.map((row) => [row.status, row._count._all])
@@ -49,16 +66,25 @@ export default async function AnalyticsPage() {
   const clicked = (counts.CLICKED ?? 0) + (counts.REPLIED ?? 0);
 
   const campaignRows: CampaignPerformanceRow[] = campaigns.map((campaign) => {
-    const statuses = campaign.emails.map((email) => email.status);
-    const campaignSent = statuses.filter((status) => ["SENT", "DELIVERED", "OPENED", "CLICKED", "REPLIED"].includes(status)).length;
+    const c = statusMapByCampaign.get(campaign.id) ?? {};
+    const campaignSent =
+      (c.SENT ?? 0) +
+      (c.DELIVERED ?? 0) +
+      (c.OPENED ?? 0) +
+      (c.CLICKED ?? 0) +
+      (c.REPLIED ?? 0);
+    const campaignDelivered =
+      (c.DELIVERED ?? 0) + (c.OPENED ?? 0) + (c.CLICKED ?? 0) + (c.REPLIED ?? 0);
+    const campaignOpened = (c.OPENED ?? 0) + (c.CLICKED ?? 0) + (c.REPLIED ?? 0);
+    const campaignClicked = (c.CLICKED ?? 0) + (c.REPLIED ?? 0);
     return {
       id: campaign.id,
       name: campaign.name,
       status: campaign.status,
       sent: campaignSent,
-      delivered: statuses.filter((status) => ["DELIVERED", "OPENED", "CLICKED", "REPLIED"].includes(status)).length,
-      opened: statuses.filter((status) => ["OPENED", "CLICKED", "REPLIED"].includes(status)).length,
-      clicked: statuses.filter((status) => ["CLICKED", "REPLIED"].includes(status)).length,
+      delivered: campaignDelivered,
+      opened: campaignOpened,
+      clicked: campaignClicked,
     };
   });
 

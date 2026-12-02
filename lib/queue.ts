@@ -114,19 +114,33 @@ export async function processCampaignQueue(
     completed: false,
   };
 
+  // Pre-fetch suppressions for the entire batch in one query instead of N+1 lookups.
+  const batchAddresses = Array.from(
+    new Set(queued.map((email) => email.emailAddress.toLowerCase()))
+  );
+  const suppressions =
+    batchAddresses.length > 0
+      ? await prisma.suppression.findMany({
+          where: { email: { in: batchAddresses } },
+          select: { email: true, reason: true },
+        })
+      : [];
+  const suppressedByEmail = new Map(
+    suppressions.map((s) => [s.email.toLowerCase(), s.reason])
+  );
+
   for (const email of queued) {
     const address = email.emailAddress.toLowerCase();
 
-    // Re-check suppression at send time so a late opt-out is honoured.
-    const suppressed = await prisma.suppression.findUnique({ where: { email: address } });
+    const suppressionReason = suppressedByEmail.get(address);
 
-    if (suppressed) {
+    if (suppressionReason) {
       await prisma.emailQueue.update({
         where: { id: email.id },
         data: {
           status: "UNSUBSCRIBED",
           unsubscribedAt: new Date(),
-          lastError: `Suppressed: ${suppressed.reason}`,
+          lastError: `Suppressed: ${suppressionReason}`,
         },
       });
       summary.skipped += 1;

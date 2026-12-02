@@ -231,7 +231,29 @@ export async function runIcpMatch(
 
   const companies = await prisma.company.findMany({
     where: buildIcpWhere(icp),
-    include: { contacts: { take: 5 }, leads: { take: 1 } },
+    select: {
+      id: true,
+      name: true,
+      industry: true,
+      description: true,
+      employeeCount: true,
+      revenueMin: true,
+      revenueMax: true,
+      country: true,
+      state: true,
+      city: true,
+      technologies: true,
+      keywords: true,
+      status: true,
+      contacts: {
+        select: { id: true, firstName: true, lastName: true, jobTitle: true },
+        take: 1,
+      },
+      leads: {
+        select: { id: true },
+        take: 1,
+      },
+    },
     take,
     orderBy: { createdAt: "desc" },
   });
@@ -273,50 +295,76 @@ export async function runIcpMatch(
 
   if (persist && matchedRows.length > 0) {
     await prisma.$transaction(async (tx) => {
-      for (const row of matchedRows) {
-        // Every matched company needs a Lead row to hang matches/scores on.
-        let leadId = row.leadId;
+      // Batch-create missing Lead rows in a single round-trip.
+      const missingLeadRows = matchedRows.filter((row) => !row.leadId);
+      if (missingLeadRows.length > 0) {
+        await tx.lead.createMany({
+          data: missingLeadRows.map((row) => ({
+            companyId: row.company.id,
+            contactId: row.contact?.id ?? null,
+            availability: "PREVIEW",
+          })),
+        });
 
-        if (!leadId) {
-          const created = await tx.lead.create({
-            data: {
-              companyId: row.company.id,
-              contactId: row.contact?.id ?? null,
-              availability: "PREVIEW",
-            },
-          });
-          leadId = created.id;
+        const createdLeads = await tx.lead.findMany({
+          where: { companyId: { in: missingLeadRows.map((r) => r.company.id) } },
+          select: { id: true, companyId: true },
+          orderBy: { createdAt: "desc" },
+        });
+        const leadByCompany = new Map<string, string>();
+        for (const lead of createdLeads) {
+          if (!leadByCompany.has(lead.companyId)) {
+            leadByCompany.set(lead.companyId, lead.id);
+          }
         }
+        for (const row of missingLeadRows) {
+          const foundId = leadByCompany.get(row.company.id);
+          if (foundId) {
+            row.leadId = foundId;
+          }
+        }
+      }
 
-        await tx.leadMatch.upsert({
-          where: { leadId_icpId: { leadId, icpId: icp.id } },
-          create: {
-            leadId,
-            icpId: icp.id,
-            matched: true,
-            criteria: { matchedCriteria: row.result.matchedCriteria },
-          },
-          update: {
-            matched: true,
-            criteria: { matchedCriteria: row.result.matchedCriteria },
-          },
-        });
-
-        await tx.leadScore.upsert({
-          where: { leadId_icpId: { leadId, icpId: icp.id } },
-          create: {
-            leadId,
-            icpId: icp.id,
-            score: row.result.score,
-            icpMatchScore: row.result.score,
-            breakdown: { matchedCriteria: row.result.matchedCriteria },
-          },
-          update: {
-            score: row.result.score,
-            icpMatchScore: row.result.score,
-            breakdown: { matchedCriteria: row.result.matchedCriteria },
-          },
-        });
+      // Process upserts in parallel chunks to avoid sequential round-trip overhead.
+      const CHUNK_SIZE = 25;
+      for (let i = 0; i < matchedRows.length; i += CHUNK_SIZE) {
+        const chunk = matchedRows.slice(i, i + CHUNK_SIZE);
+        await Promise.all(
+          chunk.flatMap((row) => {
+            const leadId = row.leadId;
+            if (!leadId) return [];
+            return [
+              tx.leadMatch.upsert({
+                where: { leadId_icpId: { leadId, icpId: icp.id } },
+                create: {
+                  leadId,
+                  icpId: icp.id,
+                  matched: true,
+                  criteria: { matchedCriteria: row.result.matchedCriteria },
+                },
+                update: {
+                  matched: true,
+                  criteria: { matchedCriteria: row.result.matchedCriteria },
+                },
+              }),
+              tx.leadScore.upsert({
+                where: { leadId_icpId: { leadId, icpId: icp.id } },
+                create: {
+                  leadId,
+                  icpId: icp.id,
+                  score: row.result.score,
+                  icpMatchScore: row.result.score,
+                  breakdown: { matchedCriteria: row.result.matchedCriteria },
+                },
+                update: {
+                  score: row.result.score,
+                  icpMatchScore: row.result.score,
+                  breakdown: { matchedCriteria: row.result.matchedCriteria },
+                },
+              }),
+            ];
+          })
+        );
       }
     });
   }

@@ -1,21 +1,16 @@
 import type { ReactNode } from "react";
-import { requireUser } from "@/lib/auth";
-import { prisma } from "@/lib/prisma";
+import { requirePermission } from "@/lib/rbac";
+import { getCachedCreditBalance } from "@/lib/cache";
 import { UserShell } from "@/app/components/dashboard/UserShell";
 
 export const dynamic = "force-dynamic";
 
 export default async function UserLayout({ children }: { children: ReactNode }) {
-  const user = await requireUser();
-
-  const latest = await prisma.creditTransaction.findFirst({
-    where: { userId: user.id },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { balanceAfter: true },
-  });
+  const user = await requirePermission("leads:explore");
+  const credits = await getCachedCreditBalance(user.id);
 
   return (
-    <UserShell user={user} credits={latest?.balanceAfter ?? 0}>
+    <UserShell user={user} credits={credits}>
       {children}
     </UserShell>
   );

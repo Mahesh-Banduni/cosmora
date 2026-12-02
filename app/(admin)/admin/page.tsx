@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { prisma } from "@/lib/prisma";
+import { getCachedAdminOverviewStats } from "@/lib/cache";
 import { PageHeader } from "@/app/components/dashboard/PageHeader";
 import { Card, StatCard, EmptyState, Badge } from "@/app/components/dashboard/Card";
 import Button from "@/app/components/ui/store/Button";
@@ -20,7 +20,7 @@ import { formatNumber, formatDateTime, formatPercent } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 export default async function AdminOverviewPage() {
-  const [
+  const {
     companyCount,
     contactCount,
     userCount,
@@ -30,32 +30,7 @@ export default async function AdminOverviewPage() {
     statusBreakdown,
     recentImports,
     topCompanies,
-  ] = await Promise.all([
-    prisma.company.count(),
-    prisma.contact.count(),
-    prisma.user.count(),
-    prisma.company.count({ where: { isVerified: true } }),
-    prisma.leadUnlock.count(),
-    prisma.campaign.count(),
-    prisma.company.groupBy({ by: ["status"], _count: { _all: true } }),
-    prisma.importJob.findMany({
-      orderBy: { createdAt: "desc" },
-      take: 5,
-      select: {
-        id: true,
-        fileName: true,
-        status: true,
-        importedRows: true,
-        totalRows: true,
-        createdAt: true,
-      },
-    }),
-    prisma.company.findMany({
-      orderBy: { qualityScore: "desc" },
-      take: 5,
-      select: { id: true, name: true, industry: true, qualityScore: true, isVerified: true },
-    }),
-  ]);
+  } = await getCachedAdminOverviewStats();
 
   const statusTone: Record<string, "success" | "warning" | "danger" | "neutral"> = {
     AVAILABLE: "success",

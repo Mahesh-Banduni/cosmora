@@ -3,11 +3,22 @@
 import { randomBytes } from "crypto";
 import { prisma } from "@/lib/prisma";
 import {
-  getCurrentUser,
   hashPassword,
-  requireAdmin,
   verifyPassword,
 } from "@/lib/auth";
+import { authorizeAction } from "@/lib/rbac";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { invalidateAdminOverview } from "@/lib/cache";
+import {
+  createOrganizationSchema,
+  forgotPasswordSchema,
+  formatZodError,
+  loginSchema,
+  registerSchema,
+  resetPasswordSchema,
+  updateProfileSchema,
+  validateSchema,
+} from "@/lib/validation";
 import { audit, messageOf, slugify, type ActionResult } from "@/lib/utils";
 
 export type AuthState = {
@@ -27,11 +38,22 @@ export async function loginAction(
   _prev: AuthState,
   formData: FormData
 ): Promise<AuthState> {
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
-  const password = String(formData.get("password") ?? "");
+  const parsed = loginSchema.safeParse({
+    email: formData.get("email"),
+    password: formData.get("password"),
+  });
 
-  if (!email || !password) {
-    return { error: "Email and password are required." };
+  if (!parsed.success) {
+    return { error: formatZodError(parsed.error) };
+  }
+
+  const { email, password } = parsed.data;
+
+  const rl = checkRateLimit(`login:${email}`, { limit: 10, windowMs: 60_000 });
+  if (!rl.allowed) {
+    return {
+      error: `Too many login attempts. Try again in ${rl.retryAfterSec}s.`,
+    };
   }
 
   const user = await prisma.user.findUnique({ where: { email } });
@@ -58,55 +80,69 @@ export async function registerAction(
   _prev: AuthState,
   formData: FormData
 ): Promise<AuthState> {
-  const name = String(formData.get("name") ?? "").trim();
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
-  const password = String(formData.get("password") ?? "");
-  const organizationName = String(formData.get("organizationName") ?? "").trim();
+  const parsed = registerSchema.safeParse({
+    name: formData.get("name"),
+    email: formData.get("email"),
+    password: formData.get("password"),
+    organizationName: formData.get("organizationName"),
+  });
 
-  if (!name || !email || !password) {
-    return { error: "Name, email and password are required." };
+  if (!parsed.success) {
+    return { error: formatZodError(parsed.error) };
   }
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-    return { error: "Enter a valid email address." };
+  const { name, email, password, organizationName } = parsed.data;
+
+  const rl = checkRateLimit(`register:${email}`, { limit: 5, windowMs: 300_000 });
+  if (!rl.allowed) {
+    return {
+      error: `Too many registration attempts. Try again in ${rl.retryAfterSec}s.`,
+    };
   }
 
-  if (password.length < 8) {
-    return { error: "Password must be at least 8 characters." };
-  }
-
-  const existing = await prisma.user.findUnique({ where: { email } });
+  const existing = await prisma.user.findUnique({
+    where: { email },
+    select: { id: true },
+  });
   if (existing) {
     return { error: "An account with this email already exists." };
   }
 
-  const organization = organizationName
-    ? await prisma.organization.upsert({
-        where: { slug: slugify(organizationName) },
-        create: { name: organizationName, slug: slugify(organizationName) },
-        update: {},
-      })
-    : null;
+  const passwordHash = await hashPassword(password);
 
-  const user = await prisma.user.create({
-    data: {
-      name,
-      email,
-      passwordHash: await hashPassword(password),
-      role: "USER",
-      status: "ACTIVE",
-      organizationId: organization?.id ?? null,
-    },
+  const user = await prisma.$transaction(async (tx) => {
+    const organization = organizationName
+      ? await tx.organization.upsert({
+          where: { slug: slugify(organizationName) },
+          create: { name: organizationName, slug: slugify(organizationName) },
+          update: {},
+        })
+      : null;
+
+    const created = await tx.user.create({
+      data: {
+        name,
+        email,
+        passwordHash,
+        role: "USER",
+        status: "ACTIVE",
+        organizationId: organization?.id ?? null,
+      },
+    });
+
+    await tx.creditTransaction.create({
+      data: {
+        userId: created.id,
+        amount: 100,
+        balanceAfter: 100,
+        reason: "Welcome credits",
+      },
+    });
+
+    return created;
   });
 
-  await prisma.creditTransaction.create({
-    data: {
-      userId: user.id,
-      amount: 100,
-      balanceAfter: 100,
-      reason: "Welcome credits",
-    },
-  });
+  invalidateAdminOverview();
 
   await audit({
     userId: user.id,
@@ -122,16 +158,29 @@ export async function requestPasswordResetAction(
   _prev: AuthState,
   formData: FormData
 ): Promise<AuthState> {
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const parsed = forgotPasswordSchema.safeParse({
+    email: formData.get("email"),
+  });
 
-  if (!email) {
-    return { error: "Enter your email address." };
+  if (!parsed.success) {
+    return { error: formatZodError(parsed.error) };
   }
 
-  const user = await prisma.user.findUnique({ where: { email } });
+  const { email } = parsed.data;
+  const rl = checkRateLimit(`reset-req:${email}`, { limit: 5, windowMs: 300_000 });
+  if (!rl.allowed) {
+    return {
+      error: `Too many reset requests. Try again in ${rl.retryAfterSec}s.`,
+    };
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { email },
+    select: { id: true, status: true },
+  });
 
   // Always report success so this form cannot be used to enumerate accounts.
-  if (user) {
+  if (user && user.status === "ACTIVE") {
     await prisma.passwordResetToken.create({
       data: {
         token: randomBytes(32).toString("hex"),
@@ -148,13 +197,23 @@ export async function resetPasswordAction(
   _prev: AuthState,
   formData: FormData
 ): Promise<AuthState> {
-  const token = String(formData.get("token") ?? "");
-  const password = String(formData.get("password") ?? "");
+  const parsed = resetPasswordSchema.safeParse({
+    token: formData.get("token"),
+    password: formData.get("password"),
+  });
 
-  if (!token || password.length < 8) {
-    return {
-      error: "Provide a valid token and a password of at least 8 characters.",
-    };
+  if (!parsed.success) {
+    return { error: formatZodError(parsed.error) };
+  }
+
+  const { token, password } = parsed.data;
+
+  const rl = checkRateLimit(`reset-apply:${token.slice(0, 12)}`, {
+    limit: 5,
+    windowMs: 300_000,
+  });
+  if (!rl.allowed) {
+    return { error: `Too many attempts. Try again in ${rl.retryAfterSec}s.` };
   }
 
   const reset = await prisma.passwordResetToken.findUnique({ where: { token } });
@@ -181,28 +240,41 @@ export async function updateProfileAction(
   _prev: AuthState,
   formData: FormData
 ): Promise<AuthState> {
-  const user = await getCurrentUser();
+  const auth = await authorizeAction("profile:write");
+  if (!auth.ok) {
+    return { error: auth.result.error };
+  }
+  const user = auth.user;
 
-  if (!user) {
-    return { error: "Please sign in again." };
+  const parsed = updateProfileSchema.safeParse({
+    name: formData.get("name"),
+    email: formData.get("email"),
+    currentPassword: formData.get("currentPassword") ?? "",
+    newPassword: formData.get("newPassword") ?? "",
+  });
+
+  if (!parsed.success) {
+    return { error: formatZodError(parsed.error) };
   }
 
-  const name = String(formData.get("name") ?? "").trim();
-  const email = String(formData.get("email") ?? "").trim().toLowerCase();
-  const currentPassword = String(formData.get("currentPassword") ?? "");
-  const newPassword = String(formData.get("newPassword") ?? "");
-
-  if (!name || !email) {
-    return { error: "Name and email are required." };
-  }
+  const { name, email, currentPassword, newPassword } = parsed.data;
 
   try {
-    if (newPassword) {
-      if (newPassword.length < 8) {
-        return { error: "New password must be at least 8 characters." };
+    if (email !== user.email) {
+      const conflict = await prisma.user.findUnique({
+        where: { email },
+        select: { id: true },
+      });
+      if (conflict && conflict.id !== user.id) {
+        return { error: "That email address is already in use." };
       }
+    }
 
-      const fresh = await prisma.user.findUnique({ where: { id: user.id } });
+    if (newPassword) {
+      const fresh = await prisma.user.findUnique({
+        where: { id: user.id },
+        select: { passwordHash: true },
+      });
       if (!fresh) return { error: "Account not found." };
 
       if (!(await verifyPassword(currentPassword, fresh.passwordHash))) {
@@ -229,16 +301,21 @@ export async function createOrganizationAction(
   _prev: AuthState,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  const admin = await requireAdmin();
-  const name = String(formData.get("name") ?? "").trim();
+  const auth = await authorizeAction<{ id: string }>("organizations:write");
+  if (!auth.ok) return auth.result;
+  const admin = auth.user;
 
-  if (!name) {
-    return { ok: false, error: "Organization name is required." };
-  }
+  const v = validateSchema(createOrganizationSchema, {
+    name: formData.get("name"),
+  });
+  if (!v.ok) return v.result;
 
   try {
     const organization = await prisma.organization.create({
-      data: { name, slug: `${slugify(name)}-${Date.now().toString(36)}` },
+      data: {
+        name: v.data.name,
+        slug: `${slugify(v.data.name)}-${Date.now().toString(36)}`,
+      },
     });
 
     await audit({

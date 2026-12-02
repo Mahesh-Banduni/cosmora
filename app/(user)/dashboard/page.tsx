@@ -16,22 +16,19 @@ import {
   Server,
 } from "lucide-react";
 import { formatNumber, formatPercent } from "@/lib/utils";
+import { getCachedCreditBalance } from "@/lib/cache";
 
 export const dynamic = "force-dynamic";
 
 export default async function UserOverviewPage() {
   const user = await requireUser();
 
-  const [icpCount, savedCount, campaignCount, ledger, emailStats, recentCampaigns] =
+  const [icpCount, savedCount, campaignCount, creditBalance, emailStats, recentCampaigns] =
     await Promise.all([
       prisma.icp.count({ where: { userId: user.id } }),
       prisma.savedLead.count({ where: { userId: user.id } }),
       prisma.campaign.count({ where: { userId: user.id } }),
-      prisma.creditTransaction.findFirst({
-        where: { userId: user.id },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        select: { balanceAfter: true },
-      }),
+      getCachedCreditBalance(user.id),
       prisma.emailQueue.groupBy({
         by: ["status"],
         where: { campaign: { userId: user.id } },
@@ -101,7 +98,7 @@ export default async function UserOverviewPage() {
       <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-4">
         <StatCard
           label="Credits"
-          value={formatNumber(ledger?.balanceAfter ?? 0)}
+          value={formatNumber(creditBalance)}
           hint="Available to unlock contacts"
           icon={<Coins size={16} />}
         />

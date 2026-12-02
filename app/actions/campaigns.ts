@@ -2,14 +2,24 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { requireUser } from "@/lib/auth";
+import { authorizeAction } from "@/lib/rbac";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { encryptSecret } from "@/lib/crypto";
 import { testSmtpConnection, buildTransport } from "@/lib/smtp";
 import {
+  createCampaignSchema,
+  emailTemplateSchema,
+  idSchema,
+  sendTestEmailSchema,
+  smtpAccountSchema,
+  updateCampaignStatusSchema,
+  validateSchema,
+} from "@/lib/validation";
+import {
+  audit,
   fail,
   messageOf,
   ok,
-  parseList,
   parseNumber,
   parseString,
   type ActionResult,
@@ -24,53 +34,62 @@ export async function createSmtpAccountAction(
   _prev: ActionResult<{ id: string }> | null,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  const user = await requireUser();
+  const auth = await authorizeAction<{ id: string }>("smtp:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  const name = parseString(formData.get("name"));
-  const host = parseString(formData.get("host"));
-  const port = parseNumber(formData.get("port"));
-  const username = parseString(formData.get("username"));
-  const password = parseString(formData.get("password"));
-  const fromName = parseString(formData.get("fromName"));
-  const fromEmail = parseString(formData.get("fromEmail"))?.toLowerCase();
-  const replyTo = parseString(formData.get("replyTo"))?.toLowerCase() ?? null;
-  const secure = formData.get("secure") !== "off";
+  const v = validateSchema(smtpAccountSchema, {
+    name: formData.get("name"),
+    host: formData.get("host"),
+    port: formData.get("port"),
+    username: formData.get("username"),
+    password: formData.get("password"),
+    fromName: formData.get("fromName"),
+    fromEmail: formData.get("fromEmail"),
+    replyTo: formData.get("replyTo"),
+    secure: formData.get("secure") !== "off",
+    isDefault: formData.get("isDefault") === "on",
+  });
+  if (!v.ok) return v.result;
 
-  if (!name) return fail("Give this account a label.");
-  if (!host) return fail("SMTP host is required.");
-  if (port === null) return fail("SMTP port is required.");
-  if (!username) return fail("SMTP username is required.");
-  if (!password) return fail("SMTP password is required.");
-  if (!fromName) return fail("From name is required.");
-  if (!fromEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(fromEmail)) {
-    return fail("Enter a valid from email address.");
-  }
+  const {
+    name,
+    host,
+    port,
+    username,
+    password,
+    fromName,
+    fromEmail,
+    replyTo,
+    secure,
+    isDefault,
+  } = v.data;
 
   try {
-    const makeDefault = formData.get("isDefault") === "on";
+    const account = await prisma.$transaction(async (tx) => {
+      if (isDefault) {
+        await tx.smtpAccount.updateMany({
+          where: { userId: user.id },
+          data: { isDefault: false },
+        });
+      }
 
-    if (makeDefault) {
-      await prisma.smtpAccount.updateMany({
-        where: { userId: user.id },
-        data: { isDefault: false },
+      return tx.smtpAccount.create({
+        data: {
+          userId: user.id,
+          name,
+          host,
+          port,
+          secure,
+          username,
+          // Credentials are encrypted at rest and never returned to the client.
+          encryptedPassword: encryptSecret(password),
+          fromName,
+          fromEmail,
+          replyTo,
+          isDefault,
+        },
       });
-    }
-
-    const account = await prisma.smtpAccount.create({
-      data: {
-        userId: user.id,
-        name,
-        host,
-        port,
-        secure,
-        username,
-        // Credentials are encrypted at rest and never returned to the client.
-        encryptedPassword: encryptSecret(password),
-        fromName,
-        fromEmail,
-        replyTo,
-        isDefault: makeDefault,
-      },
     });
 
     revalidatePath("/dashboard/smtp");
@@ -84,7 +103,14 @@ export async function testSmtpAccountAction(
   _prev: ActionResult<{ result: string }> | null,
   formData: FormData
 ): Promise<ActionResult<{ result: string }>> {
-  const user = await requireUser();
+  const auth = await authorizeAction<{ result: string }>("smtp:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
+
+  const rl = checkRateLimit(`smtp-test:${user.id}`, { limit: 10, windowMs: 60_000 });
+  if (!rl.allowed) {
+    return fail(`Too many SMTP tests. Try again in ${rl.retryAfterSec}s.`);
+  }
 
   const accountId = parseString(formData.get("accountId"));
   const liveHost = parseString(formData.get("host"));
@@ -163,15 +189,25 @@ export async function sendTestEmailAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
+  const auth = await authorizeAction("smtp:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  const accountId = parseString(formData.get("accountId"));
-  const recipient = parseString(formData.get("recipient"))?.toLowerCase();
+  const v = validateSchema(sendTestEmailSchema, {
+    accountId: formData.get("accountId"),
+    recipient: formData.get("recipient"),
+  });
+  if (!v.ok) return v.result;
 
-  if (!accountId) return fail("Choose an SMTP account.");
-  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(recipient)) {
-    return fail("Enter a valid recipient email address.");
+  const rl = checkRateLimit(`smtp-send-test:${user.id}`, {
+    limit: 5,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    return fail(`Too many test emails. Try again in ${rl.retryAfterSec}s.`);
   }
+
+  const { accountId, recipient } = v.data;
 
   const account = await prisma.smtpAccount.findFirst({
     where: { id: accountId, userId: user.id },
@@ -213,9 +249,13 @@ export async function deleteSmtpAccountAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
-  const id = parseString(formData.get("id"));
-  if (!id) return fail("Account id is required.");
+  const auth = await authorizeAction("smtp:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
+
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("Account id is required.");
+  const id = idCheck.data;
 
   const account = await prisma.smtpAccount.findFirst({
     where: { id, userId: user.id },
@@ -240,20 +280,26 @@ export async function setDefaultSmtpAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
-  const id = parseString(formData.get("id"));
-  if (!id) return fail("Account id is required.");
+  const auth = await authorizeAction("smtp:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
+
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("Account id is required.");
+  const id = idCheck.data;
 
   const account = await prisma.smtpAccount.findFirst({
     where: { id, userId: user.id },
   });
   if (!account) return fail("That SMTP account no longer exists.");
 
-  await prisma.smtpAccount.updateMany({
-    where: { userId: user.id },
-    data: { isDefault: false },
-  });
-  await prisma.smtpAccount.update({ where: { id }, data: { isDefault: true } });
+  await prisma.$transaction([
+    prisma.smtpAccount.updateMany({
+      where: { userId: user.id },
+      data: { isDefault: false },
+    }),
+    prisma.smtpAccount.update({ where: { id }, data: { isDefault: true } }),
+  ]);
 
   revalidatePath("/dashboard/smtp");
   return ok(undefined, "Default sending account updated.");
@@ -267,21 +313,17 @@ export async function saveEmailTemplateAction(
   _prev: ActionResult<{ id: string }> | null,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  const user = await requireUser();
+  const auth = await authorizeAction<{ id: string }>("templates:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  const name = parseString(formData.get("name"));
-  const subject = parseString(formData.get("subject"));
-  const htmlBody = parseString(formData.get("htmlBody")) ?? "";
-  const mode = parseString(formData.get("mode"));
-
-  if (!name) return fail("Give the template a name.");
-  if (!htmlBody.trim()) return fail("The email body cannot be empty.");
-  if (!subject?.trim()) return fail("A subject line is required.");
-
-  const modes = ["AI", "VISUAL", "HTML"] as const;
-  const templateMode = modes.includes(mode as (typeof modes)[number])
-    ? (mode as (typeof modes)[number])
-    : "HTML";
+  const v = validateSchema(emailTemplateSchema, {
+    name: formData.get("name"),
+    subject: formData.get("subject"),
+    htmlBody: formData.get("htmlBody"),
+    mode: parseString(formData.get("mode")) ?? "HTML",
+  });
+  if (!v.ok) return v.result;
 
   const blocks = parseString(formData.get("blocks"));
 
@@ -296,14 +338,21 @@ export async function saveEmailTemplateAction(
     }
 
     const template = await prisma.emailTemplate.create({
-          data: {
-            name,
-            mode: templateMode,
-            subject,
-            htmlBody,
-            blocks: parsedBlocks as never,
-          },
-        });
+      data: {
+        name: v.data.name,
+        mode: v.data.mode,
+        subject: v.data.subject,
+        htmlBody: v.data.htmlBody,
+        blocks: parsedBlocks as never,
+      },
+    });
+
+    await audit({
+      userId: user.id,
+      action: "template.create",
+      entityType: "EmailTemplate",
+      entityId: template.id,
+    });
 
     revalidatePath("/dashboard/builder");
     return ok({ id: template.id }, "Template saved.");
@@ -320,116 +369,141 @@ export async function createCampaignAction(
   _prev: ActionResult<{ id: string }> | null,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  const user = await requireUser();
+  const auth = await authorizeAction<{ id: string }>("campaigns:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  const name = parseString(formData.get("name"));
-  const subject = parseString(formData.get("subject"));
-  const htmlBody = parseString(formData.get("htmlBody"));
+  const v = validateSchema(createCampaignSchema, {
+    name: formData.get("name"),
+    description: formData.get("description"),
+    subject: formData.get("subject"),
+    htmlBody: formData.get("htmlBody"),
+    mode: parseString(formData.get("mode")) ?? "HTML",
+    smtpAccountId: formData.get("smtpAccountId"),
+    meetingLink: formData.get("meetingLink"),
+    aiInstructions: formData.get("aiInstructions"),
+    tokens: formData.get("tokens"),
+    contactIds: formData.getAll("contactIds").map(String).filter(Boolean),
+    dailyLimit: formData.get("dailyLimit"),
+    sendDelaySec: formData.get("sendDelaySec"),
+    maxRetries: formData.get("maxRetries"),
+  });
+  if (!v.ok) return v.result;
 
-  if (!name) return fail("Give the campaign a name.");
-  if (!subject?.trim()) return fail("A subject line is required.");
-  if (!htmlBody?.trim()) return fail("The email body cannot be empty.");
+  const {
+    name,
+    description,
+    subject,
+    htmlBody,
+    mode,
+    smtpAccountId,
+    meetingLink,
+    aiInstructions,
+    tokens,
+    contactIds,
+    dailyLimit,
+    sendDelaySec,
+    maxRetries,
+  } = v.data;
 
-  const contactIds = formData.getAll("contactIds").map(String);
-  const meetingLink = parseString(formData.get("meetingLink"));
-    const smtpAccountId = parseString(formData.get("smtpAccountId"));
+  // The chosen sending account must belong to this user.
+  if (smtpAccountId) {
+    const account = await prisma.smtpAccount.findFirst({
+      where: { id: smtpAccountId, userId: user.id },
+      select: { id: true },
+    });
 
-    // The chosen sending account must belong to this user.
-    if (smtpAccountId) {
-      const account = await prisma.smtpAccount.findFirst({
-        where: { id: smtpAccountId, userId: user.id },
-        select: { id: true },
-      });
-
-      if (!account) {
-        return fail("That sending account no longer exists.");
-      }
-    }
-
-    try {
-      const mode = parseString(formData.get("mode"));
-      const modes = ["AI", "VISUAL", "HTML"] as const;
-
-      const campaign = await prisma.campaign.create({
-        data: {
-          name,
-          description: parseString(formData.get("description")),
-          subject,
-          htmlBody,
-          textBody: htmlToText(htmlBody),
-          templateMode: modes.includes(mode as (typeof modes)[number])
-            ? (mode as (typeof modes)[number])
-            : "HTML",
-          userId: user.id,
-          organizationId: user.organizationId,
-          smtpAccountId,
-          aiInstructions: parseString(formData.get("aiInstructions")),
-          personalization: {
-            meetingLink,
-            tokens: parseList(formData.get("tokens")),
-          } as never,
-          dailyLimit: parseNumber(formData.get("dailyLimit")) ?? 100,
-          sendDelaySec: parseNumber(formData.get("sendDelaySec")) ?? 2,
-          maxRetries: parseNumber(formData.get("maxRetries")) ?? 2,
-        },
-      });
-
-      // Only contacts the user has unlocked may be added to a campaign.
-      const contacts =
-        contactIds.length > 0
-          ? await prisma.contact.findMany({
-              where: {
-                id: { in: contactIds },
-                company: {
-                  leads: { some: { unlocks: { some: { userId: user.id } } } },
-                },
-              },
-              select: { id: true },
-            })
-          : [];
-
-      if (contacts.length > 0) {
-        await prisma.campaignLead.createMany({
-          data: contacts.map((contact) => ({
-            campaignId: campaign.id,
-            contactId: contact.id,
-          })),
-        });
-      }
-
-      revalidatePath("/dashboard/campaigns");
-
-      if (contacts.length === 0) {
-        return ok(
-          { id: campaign.id },
-          "Campaign created with no recipients. Add leads before sending."
-        );
-      }
-
-      const skipped = contactIds.length - contacts.length;
-      const plural = contacts.length === 1 ? "" : "s";
-
-      return ok(
-        { id: campaign.id },
-        skipped > 0
-          ? `Campaign created with ${contacts.length} recipient${plural}. ${skipped} skipped because they are not unlocked.`
-          : `Campaign created with ${contacts.length} recipient${plural}.`
-      );
-    } catch (error) {
-      return fail(messageOf(error));
+    if (!account) {
+      return fail("That sending account no longer exists.");
     }
   }
+
+  try {
+    const campaign = await prisma.campaign.create({
+      data: {
+        name,
+        description,
+        subject,
+        htmlBody,
+        textBody: htmlToText(htmlBody),
+        templateMode: mode,
+        userId: user.id,
+        organizationId: user.organizationId,
+        smtpAccountId,
+        aiInstructions,
+        personalization: {
+          meetingLink,
+          tokens,
+        } as never,
+        dailyLimit,
+        sendDelaySec,
+        maxRetries,
+      },
+    });
+
+    // Only contacts the user has unlocked may be added to a campaign.
+    const contacts =
+      contactIds.length > 0
+        ? await prisma.contact.findMany({
+            where: {
+              id: { in: contactIds },
+              company: {
+                leads: { some: { unlocks: { some: { userId: user.id } } } },
+              },
+            },
+            select: { id: true },
+          })
+        : [];
+
+    if (contacts.length > 0) {
+      await prisma.campaignLead.createMany({
+        data: contacts.map((contact) => ({
+          campaignId: campaign.id,
+          contactId: contact.id,
+        })),
+        skipDuplicates: true,
+      });
+    }
+
+    revalidatePath("/dashboard/campaigns");
+
+    if (contacts.length === 0) {
+      return ok(
+        { id: campaign.id },
+        "Campaign created with no recipients. Add leads before sending."
+      );
+    }
+
+    const skipped = contactIds.length - contacts.length;
+    const plural = contacts.length === 1 ? "" : "s";
+
+    return ok(
+      { id: campaign.id },
+      skipped > 0
+        ? `Campaign created with ${contacts.length} recipient${plural}. ${skipped} skipped because they are not unlocked.`
+        : `Campaign created with ${contacts.length} recipient${plural}.`
+    );
+  } catch (error) {
+    return fail(messageOf(error));
+  }
+}
 
 export async function updateCampaignStatusAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
+  const auth = await authorizeAction("campaigns:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  const campaignId = parseString(formData.get("campaignId"));
-  const action = parseString(formData.get("action"));
+  const v = validateSchema(updateCampaignStatusSchema, {
+    campaignId: formData.get("campaignId"),
+    action: formData.get("action"),
+    scheduledAt: formData.get("scheduledAt"),
+  });
+  if (!v.ok) return v.result;
 
-  if (!campaignId || !action) return fail("Campaign and action are required.");
+  const { campaignId, action, scheduledAt } = v.data;
 
   const campaign = await prisma.campaign.findFirst({
     where: { id: campaignId, userId: user.id },
@@ -468,8 +542,6 @@ export async function updateCampaignStatusAction(
       if (!campaign.smtpAccountId) {
         return fail("Connect an SMTP account before scheduling.");
       }
-
-      const scheduledAt = parseString(formData.get("scheduledAt"));
 
       if (!scheduledAt) return fail("Choose a send time.");
       if (Number.isNaN(new Date(scheduledAt).getTime())) {
@@ -589,28 +661,49 @@ async function queueCampaignRecipients(
 
   const recipients = await prisma.campaignLead.findMany({
     where: { campaignId },
-    include: { contact: true },
+    select: {
+      contactId: true,
+      contact: { select: { email: true } },
+    },
   });
 
-  for (const recipient of recipients) {
-    const email = recipient.contact.email.toLowerCase();
+  if (recipients.length === 0) return;
 
-    const suppression = await prisma.suppression.findUnique({ where: { email } });
-    if (suppression) continue;
+  const emails = Array.from(
+    new Set(recipients.map((r) => r.contact.email.toLowerCase()))
+  );
 
-    const existing = await prisma.emailQueue.findFirst({
-      where: { campaignId, emailAddress: email },
-    });
-    if (existing) continue;
+  // Batch-fetch suppressions and already-queued emails in 2 queries instead of 2N.
+  const [suppressions, existingQueued] = await Promise.all([
+    prisma.suppression.findMany({
+      where: { email: { in: emails } },
+      select: { email: true },
+    }),
+    prisma.emailQueue.findMany({
+      where: { campaignId, emailAddress: { in: emails } },
+      select: { emailAddress: true },
+    }),
+  ]);
 
-    await prisma.emailQueue.create({
-      data: {
-        campaignId,
-        contactId: recipient.contactId,
-        emailAddress: email,
-        scheduledFor,
-        trackingToken: randomBytes(16).toString("hex"),
-      },
+  const blocked = new Set([
+    ...suppressions.map((s) => s.email.toLowerCase()),
+    ...existingQueued.map((e) => e.emailAddress.toLowerCase()),
+  ]);
+
+  const toCreate = recipients
+    .filter((r) => !blocked.has(r.contact.email.toLowerCase()))
+    .map((r) => ({
+      campaignId,
+      contactId: r.contactId,
+      emailAddress: r.contact.email.toLowerCase(),
+      scheduledFor,
+      trackingToken: randomBytes(16).toString("hex"),
+    }));
+
+  if (toCreate.length > 0) {
+    await prisma.emailQueue.createMany({
+      data: toCreate,
+      skipDuplicates: true,
     });
   }
 
@@ -620,6 +713,7 @@ async function queueCampaignRecipients(
       action: "campaign.queue",
       entityType: "Campaign",
       entityId: campaignId,
+      metadata: { queuedCount: toCreate.length },
     },
   });
 }
@@ -628,12 +722,17 @@ export async function deleteCampaignAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
-  const id = parseString(formData.get("id"));
-  if (!id) return fail("Campaign id is required.");
+  const auth = await authorizeAction("campaigns:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
+
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("Campaign id is required.");
+  const id = idCheck.data;
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: user.id },
+    select: { id: true },
   });
   if (!campaign) return fail("You do not have access to that campaign.");
 

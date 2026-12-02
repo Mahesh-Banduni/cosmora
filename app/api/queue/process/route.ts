@@ -1,29 +1,51 @@
+import { timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { hasPermission } from "@/lib/rbac";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { processDueCampaigns } from "@/lib/queue";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
+function matchesSecret(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
 /**
  * Drains queued campaign emails.
  *
- * Intended to be called on a schedule (cron) or manually from the campaign
- * detail page. Guarded by `QUEUE_SECRET` so it cannot be triggered publicly.
+ * Guarded by `QUEUE_SECRET` (for cron/worker calls) or an authenticated
+ * ADMIN session with `queue:process` permission.
  */
 export async function POST(request: Request) {
-  const secret = process.env.QUEUE_SECRET;
-
-  if (!secret) {
+  const rl = checkRateLimit("queue:process", { limit: 12, windowMs: 60_000 });
+  if (!rl.allowed) {
     return NextResponse.json(
-      { error: "QUEUE_SECRET is not configured." },
-      { status: 503 }
+      { error: "Rate limit exceeded" },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
     );
   }
 
+  const secret = process.env.QUEUE_SECRET;
   const provided =
-    request.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+    request.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim() ?? "";
 
-  if (provided !== secret) {
+  let authorized = false;
+
+  if (secret && provided && matchesSecret(provided, secret)) {
+    authorized = true;
+  } else {
+    const user = await getCurrentUser();
+    if (user && hasPermission(user.role, "queue:process")) {
+      authorized = true;
+    }
+  }
+
+  if (!authorized) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

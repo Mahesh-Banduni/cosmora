@@ -127,7 +127,9 @@ model User {
   unlockEvents   LeadUnlock[]
 
   @@index([role])
+  @@index([status])
   @@index([organizationId])
+  @@index([createdAt])
 }
 
 model PasswordResetToken {
@@ -186,6 +188,9 @@ model Company {
   @@index([industry])
   @@index([country, state, city])
   @@index([status])
+  @@index([qualityScore])
+  @@index([createdAt])
+  @@index([isVerified])
 }
 
 model Contact {
@@ -278,6 +283,8 @@ model Icp {
   scores       LeadScore[]
 
   @@index([userId])
+  @@index([userId, createdAt])
+  @@index([organizationId])
 }
 
 model Lead {
@@ -303,6 +310,9 @@ model Lead {
 
   @@index([companyId])
   @@index([availability])
+  @@index([availability, createdAt])
+  @@index([status])
+  @@index([createdAt])
 }
 
 model LeadMatch {
@@ -405,6 +415,7 @@ model CreditTransaction {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([userId, createdAt, id])
 }
 
 /* ==========================================================================
@@ -453,6 +464,8 @@ model Campaign {
   emails       EmailQueue[]
 
   @@index([userId])
+  @@index([userId, createdAt])
+  @@index([organizationId])
   @@index([status])
 }
 
@@ -517,6 +530,7 @@ model EmailQueue {
 
   @@index([status, scheduledFor])
   @@index([campaignId, status])
+  @@index([campaignId, sentAt])
   @@index([contactId])
 }
 
@@ -615,4 +629,7 @@ model ImportJob {
   completedAt   DateTime?
 
   companies Company[]
+
+  @@index([createdAt])
+  @@index([status])
 }

@@ -64,21 +64,56 @@ export default async function LeadsPage({
   const [leads, total, credits] = await Promise.all([
     prisma.lead.findMany({
       where,
-      include: {
-        company: true,
-        contact: true,
+      select: {
+        id: true,
+        availability: true,
+        status: true,
+        company: {
+          select: {
+            id: true,
+            name: true,
+            domain: true,
+            industry: true,
+            country: true,
+            state: true,
+            city: true,
+            employeeCount: true,
+            website: true,
+          },
+        },
+        contact: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            jobTitle: true,
+            email: true,
+            phone: true,
+            linkedinUrl: true,
+            department: true,
+          },
+        },
         unlocks: { where: { userId: user.id }, select: { id: true } },
         scores: {
           where: { icp: { userId: user.id } },
           orderBy: { score: "desc" },
           take: 1,
-          include: { icp: { select: { id: true, name: true } } },
+          select: {
+            score: true,
+            explanation: true,
+            breakdown: true,
+            icp: { select: { id: true, name: true } },
+          },
         },
         savedBy: { where: { userId: user.id }, select: { id: true } },
-        tags: { where: { userId: user.id } },
+        tags: {
+          where: { userId: user.id },
+          select: { id: true, name: true, color: true },
+        },
         notes: {
           where: { userId: user.id },
           orderBy: { createdAt: "desc" },
+          select: { id: true, body: true, createdAt: true },
         },
       },
       orderBy: { createdAt: "desc" },

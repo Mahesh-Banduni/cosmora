@@ -2,13 +2,30 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { hashPassword, requireAdmin } from "@/lib/auth";
+import { hashPassword } from "@/lib/auth";
+import { authorizeAction } from "@/lib/rbac";
+import {
+  invalidateAdminOverview,
+  invalidateCategories,
+  invalidateCredits,
+} from "@/lib/cache";
+import {
+  adjustCreditsSchema,
+  adminCreateUserSchema,
+  assignOrganizationSchema,
+  categorySchema,
+  idSchema,
+  setCompanyCategoriesSchema,
+  suppressEmailSchema,
+  updateUserRoleSchema,
+  updateUserStatusSchema,
+  validateSchema,
+} from "@/lib/validation";
 import {
   audit,
   fail,
   messageOf,
   ok,
-  parseNumber,
   parseString,
   type ActionResult,
 } from "@/lib/utils";
@@ -17,50 +34,59 @@ export async function createUserAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  const admin = await requireAdmin();
+  const auth = await authorizeAction<{ id: string }>("users:write");
+  if (!auth.ok) return auth.result;
+  const admin = auth.user;
 
-  const name = parseString(formData.get("name"));
-  const email = parseString(formData.get("email"))?.toLowerCase();
-  const password = parseString(formData.get("password"));
-  const role = parseString(formData.get("role")) === "ADMIN" ? "ADMIN" : "USER";
-  const organizationId = parseString(formData.get("organizationId"));
-  const credits = parseNumber(formData.get("credits")) ?? 0;
+  const v = validateSchema(adminCreateUserSchema, {
+    name: formData.get("name"),
+    email: formData.get("email"),
+    password: formData.get("password"),
+    role: parseString(formData.get("role")) === "ADMIN" ? "ADMIN" : "USER",
+    organizationId: parseString(formData.get("organizationId")),
+    credits: formData.get("credits"),
+  });
+  if (!v.ok) return v.result;
 
-  if (!name || !email) return fail("Name and email are required.");
-
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-    return fail("Enter a valid email address.");
-  }
-
-  if (!password || password.length < 8) {
-    return fail("Password must be at least 8 characters.");
-  }
+  const { name, email, password, role, organizationId, credits } = v.data;
 
   try {
-    const existing = await prisma.user.findUnique({ where: { email } });
+    const existing = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
+    });
     if (existing) return fail("A user with this email already exists.");
 
-    const user = await prisma.user.create({
-      data: {
-        name,
-        email,
-        passwordHash: await hashPassword(password),
-        role,
-        status: "ACTIVE",
-        organizationId,
-      },
-    });
+    const passwordHash = await hashPassword(password);
 
-    if (credits > 0) {
-      await prisma.creditTransaction.create({
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
         data: {
-          userId: user.id,
-          amount: credits,
-          balanceAfter: credits,
-          reason: "Admin allocation",
+          name,
+          email,
+          passwordHash,
+          role,
+          status: "ACTIVE",
+          organizationId: organizationId ?? null,
         },
       });
-    }
+
+      if (credits > 0) {
+        await tx.creditTransaction.create({
+          data: {
+            userId: created.id,
+            amount: credits,
+            balanceAfter: credits,
+            reason: "Admin allocation",
+          },
+        });
+      }
+
+      return created;
+    });
+
+    invalidateAdminOverview();
+    invalidateCredits(user.id);
 
     await audit({
       userId: admin.id,
@@ -80,29 +106,31 @@ export async function updateUserStatusAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const admin = await requireAdmin();
-  const id = parseString(formData.get("id"));
-  const status = parseString(formData.get("status"));
+  const auth = await authorizeAction("users:write");
+  if (!auth.ok) return auth.result;
+  const admin = auth.user;
 
-  if (!id) return fail("User id is required.");
+  const v = validateSchema(updateUserStatusSchema, {
+    id: formData.get("id"),
+    status: formData.get("status"),
+  });
+  if (!v.ok) return v.result;
 
-  const allowed = ["ACTIVE", "INVITED", "SUSPENDED"] as const;
-
-  if (!status || !allowed.includes(status as (typeof allowed)[number])) {
-    return fail("Unsupported status.");
-  }
+  const { id, status } = v.data;
 
   if (id === admin.id) {
     return fail("You cannot change your own account status.");
   }
 
   try {
-      // JWT sessions are checked against `status` on every request, so a
-      // suspended user is rejected as soon as the record flips.
-      await prisma.user.update({
+    // JWT sessions are checked against `status` on every request, so a
+    // suspended user is rejected as soon as the record flips.
+    await prisma.user.update({
       where: { id },
-      data: { status: status as (typeof allowed)[number] },
+      data: { status },
     });
+
+    invalidateAdminOverview();
 
     await audit({
       userId: admin.id,
@@ -123,18 +151,20 @@ export async function updateUserRoleAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const admin = await requireAdmin();
-  const id = parseString(formData.get("id"));
-  const role = parseString(formData.get("role"));
+  const auth = await authorizeAction("users:write");
+  if (!auth.ok) return auth.result;
+  const admin = auth.user;
 
-  if (!id || !role) return fail("User id and role are required.");
+  const v = validateSchema(updateUserRoleSchema, {
+    id: formData.get("id"),
+    role: formData.get("role"),
+  });
+  if (!v.ok) return v.result;
+
+  const { id, role } = v.data;
 
   if (id === admin.id) {
     return fail("You cannot change your own role.");
-  }
-
-  if (role !== "ADMIN" && role !== "USER") {
-    return fail("Unsupported role.");
   }
 
   try {
@@ -159,11 +189,17 @@ export async function assignOrganizationAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const admin = await requireAdmin();
-  const id = parseString(formData.get("id"));
-  const organizationId = parseString(formData.get("organizationId"));
+  const auth = await authorizeAction("users:write");
+  if (!auth.ok) return auth.result;
+  const admin = auth.user;
 
-  if (!id) return fail("User id is required.");
+  const v = validateSchema(assignOrganizationSchema, {
+    id: formData.get("id"),
+    organizationId: formData.get("organizationId"),
+  });
+  if (!v.ok) return v.result;
+
+  const { id, organizationId } = v.data;
 
   try {
     await prisma.user.update({ where: { id }, data: { organizationId } });
@@ -186,15 +222,18 @@ export async function adjustCreditsAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const admin = await requireAdmin();
-  const id = parseString(formData.get("id"));
-  const amount = parseNumber(formData.get("amount"));
-  const reason = parseString(formData.get("reason")) ?? "Admin adjustment";
+  const auth = await authorizeAction("credits:adjust");
+  if (!auth.ok) return auth.result;
+  const admin = auth.user;
 
-  if (!id) return fail("User id is required.");
-  if (amount === null || amount === 0) {
-    return fail("Enter a non-zero credit amount.");
-  }
+  const v = validateSchema(adjustCreditsSchema, {
+    id: formData.get("id"),
+    amount: formData.get("amount"),
+    reason: formData.get("reason"),
+  });
+  if (!v.ok) return v.result;
+
+  const { id, amount, reason } = v.data;
 
   try {
     const result = await prisma.$transaction<
@@ -234,6 +273,8 @@ export async function adjustCreditsAction(
       return result;
     }
 
+    invalidateCredits(id);
+
     await audit({
       userId: admin.id,
       action: "credits.adjust",
@@ -259,19 +300,23 @@ export async function createCategoryAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  const admin = await requireAdmin();
-  const name = parseString(formData.get("name"));
+  const auth = await authorizeAction<{ id: string }>("categories:write");
+  if (!auth.ok) return auth.result;
+  const admin = auth.user;
 
-  if (!name) return fail("Category name is required.");
+  const v = validateSchema(categorySchema, {
+    name: formData.get("name"),
+    description: formData.get("description"),
+    color: formData.get("color"),
+  });
+  if (!v.ok) return v.result;
 
   try {
     const category = await prisma.category.create({
-      data: {
-        name,
-        description: parseString(formData.get("description")),
-        color: parseString(formData.get("color")),
-      },
+      data: v.data,
     });
+
+    invalidateCategories();
 
     await audit({
       userId: admin.id,
@@ -291,22 +336,28 @@ export async function updateCategoryAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  const admin = await requireAdmin();
-  const id = parseString(formData.get("id"));
-  const name = parseString(formData.get("name"));
+  const auth = await authorizeAction<{ id: string }>("categories:write");
+  if (!auth.ok) return auth.result;
+  const admin = auth.user;
 
-  if (!id) return fail("Category id is required.");
-  if (!name) return fail("Category name is required.");
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("Category id is required.");
+  const id = idCheck.data;
+
+  const v = validateSchema(categorySchema, {
+    name: formData.get("name"),
+    description: formData.get("description"),
+    color: formData.get("color"),
+  });
+  if (!v.ok) return v.result;
 
   try {
     const category = await prisma.category.update({
       where: { id },
-      data: {
-        name,
-        description: parseString(formData.get("description")),
-        color: parseString(formData.get("color")),
-      },
+      data: v.data,
     });
+
+    invalidateCategories();
 
     await audit({
       userId: admin.id,
@@ -326,13 +377,16 @@ export async function deleteCategoryAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  await requireAdmin();
-  const id = parseString(formData.get("id"));
+  const auth = await authorizeAction("categories:write");
+  if (!auth.ok) return auth.result;
 
-  if (!id) return fail("Category id is required.");
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("Category id is required.");
+  const id = idCheck.data;
 
   try {
     await prisma.category.delete({ where: { id } });
+    invalidateCategories();
     revalidatePath("/admin/categories");
     return ok(undefined, "Category deleted.");
   } catch (error) {
@@ -344,20 +398,28 @@ export async function setCompanyCategoriesAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  await requireAdmin();
-  const companyId = parseString(formData.get("companyId"));
-  const categoryIds = formData.getAll("categoryIds").map(String);
+  const auth = await authorizeAction("categories:write");
+  if (!auth.ok) return auth.result;
 
-  if (!companyId) return fail("Company id is required.");
+  const v = validateSchema(setCompanyCategoriesSchema, {
+    companyId: formData.get("companyId"),
+    categoryIds: formData.getAll("categoryIds").map(String),
+  });
+  if (!v.ok) return v.result;
+
+  const { companyId, categoryIds } = v.data;
 
   try {
-    await prisma.companyCategory.deleteMany({ where: { companyId } });
+    await prisma.$transaction(async (tx) => {
+      await tx.companyCategory.deleteMany({ where: { companyId } });
 
-    if (categoryIds.length > 0) {
-      await prisma.companyCategory.createMany({
-        data: categoryIds.map((categoryId) => ({ companyId, categoryId })),
-      });
-    }
+      if (categoryIds.length > 0) {
+        await tx.companyCategory.createMany({
+          data: categoryIds.map((categoryId) => ({ companyId, categoryId })),
+          skipDuplicates: true,
+        });
+      }
+    });
 
     revalidatePath(`/admin/leads/${companyId}`);
     return ok(undefined, "Categories updated.");
@@ -370,35 +432,27 @@ export async function suppressEmailAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const admin = await requireAdmin();
-  const email = parseString(formData.get("email"))?.toLowerCase();
-  const reason = parseString(formData.get("reason")) ?? "DO_NOT_CONTACT";
+  const auth = await authorizeAction("compliance:write");
+  if (!auth.ok) return auth.result;
+  const admin = auth.user;
 
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-    return fail("Enter a valid email address.");
-  }
+  const v = validateSchema(suppressEmailSchema, {
+    email: formData.get("email"),
+    reason: parseString(formData.get("reason")) ?? "DO_NOT_CONTACT",
+  });
+  if (!v.ok) return v.result;
 
-  const allowed = [
-    "UNSUBSCRIBE",
-    "BOUNCE",
-    "DO_NOT_CONTACT",
-    "MANUAL",
-    "INVALID_EMAIL",
-  ] as const;
-
-  if (!allowed.includes(reason as (typeof allowed)[number])) {
-    return fail("Unsupported suppression reason.");
-  }
+  const { email, reason } = v.data;
 
   try {
     await prisma.suppression.upsert({
       where: { email },
       create: {
         email,
-        reason: reason as (typeof allowed)[number],
+        reason,
         source: `admin:${admin.id}`,
       },
-      update: { reason: reason as (typeof allowed)[number] },
+      update: { reason },
     });
 
     await audit({
@@ -419,9 +473,10 @@ export async function removeSuppressionAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  await requireAdmin();
-  const email = parseString(formData.get("email"))?.toLowerCase();
+  const auth = await authorizeAction("compliance:write");
+  if (!auth.ok) return auth.result;
 
+  const email = parseString(formData.get("email"))?.toLowerCase();
   if (!email) return fail("Email is required.");
 
   await prisma.suppression.deleteMany({ where: { email } });

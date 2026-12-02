@@ -2,56 +2,67 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { requireAdmin } from "@/lib/auth";
+import { authorizeAction } from "@/lib/rbac";
+import { invalidateAdminOverview } from "@/lib/cache";
 import { parseLeadFile } from "@/lib/lead-import";
+import {
+  companySchema,
+  contactSchema,
+  idSchema,
+  setCompanyAvailabilitySchema,
+  validateSchema,
+} from "@/lib/validation";
 import {
   audit,
   fail,
   messageOf,
   ok,
-  parseList,
-  parseNumber,
-  parseString,
   type ActionResult,
 } from "@/lib/utils";
 
-async function admin() {
-  return requireAdmin();
-}
+const MAX_IMPORT_BYTES = 10 * 1024 * 1024; // 10 MB
+const ALLOWED_IMPORT_EXT = /\.(csv|tsv|txt)$/i;
 
 export async function createCompanyAction(
   _prev: ActionResult<{ id: string }> | null,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  const user = await admin();
+  const auth = await authorizeAction<{ id: string }>("leads:pool:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  const name = parseString(formData.get("name"));
-
-  if (!name) return fail("Company name is required.");
+  const v = validateSchema(companySchema, {
+    name: formData.get("name"),
+    domain: formData.get("domain"),
+    website: formData.get("website"),
+    industry: formData.get("industry"),
+    description: formData.get("description"),
+    employeeCount: formData.get("employeeCount"),
+    revenueMin: formData.get("revenueMin"),
+    revenueMax: formData.get("revenueMax"),
+    country: formData.get("country"),
+    state: formData.get("state"),
+    city: formData.get("city"),
+    technologies: formData.get("technologies"),
+    keywords: formData.get("keywords"),
+    isVerified: formData.get("isVerified") === "on",
+  });
+  if (!v.ok) return v.result;
 
   try {
-    const company = await prisma.company.create({
-      data: {
-        name,
-        domain: parseString(formData.get("domain")),
-        website: parseString(formData.get("website")),
-        industry: parseString(formData.get("industry")),
-        description: parseString(formData.get("description")),
-        employeeCount: parseNumber(formData.get("employeeCount")),
-        revenueMin: parseNumber(formData.get("revenueMin")),
-        revenueMax: parseNumber(formData.get("revenueMax")),
-        country: parseString(formData.get("country")),
-        state: parseString(formData.get("state")),
-        city: parseString(formData.get("city")),
-        technologies: parseList(formData.get("technologies")),
-        keywords: parseList(formData.get("keywords")),
-        isVerified: formData.get("isVerified") === "on",
-      },
+    const company = await prisma.$transaction(async (tx) => {
+      const created = await tx.company.create({
+        data: v.data,
+      });
+
+      await tx.lead.create({
+        data: { companyId: created.id, availability: "PREVIEW" },
+      });
+
+      return created;
     });
 
-    await prisma.lead.create({
-      data: { companyId: company.id, availability: "PREVIEW" },
-    });
+    invalidateAdminOverview();
 
     await audit({
       userId: user.id,
@@ -72,33 +83,39 @@ export async function updateCompanyAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  const user = await admin();
-  const id = parseString(formData.get("id"));
-  const name = parseString(formData.get("name"));
+  const auth = await authorizeAction<{ id: string }>("leads:pool:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  if (!id) return fail("Company id is required.");
-  if (!name) return fail("Company name is required.");
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("Company id is required.");
+  const id = idCheck.data;
+
+  const v = validateSchema(companySchema, {
+    name: formData.get("name"),
+    domain: formData.get("domain"),
+    website: formData.get("website"),
+    industry: formData.get("industry"),
+    description: formData.get("description"),
+    employeeCount: formData.get("employeeCount"),
+    revenueMin: formData.get("revenueMin"),
+    revenueMax: formData.get("revenueMax"),
+    country: formData.get("country"),
+    state: formData.get("state"),
+    city: formData.get("city"),
+    technologies: formData.get("technologies"),
+    keywords: formData.get("keywords"),
+    isVerified: formData.get("isVerified") === "on",
+  });
+  if (!v.ok) return v.result;
 
   try {
     await prisma.company.update({
       where: { id },
-      data: {
-        name,
-        domain: parseString(formData.get("domain")),
-        website: parseString(formData.get("website")),
-        industry: parseString(formData.get("industry")),
-        description: parseString(formData.get("description")),
-        employeeCount: parseNumber(formData.get("employeeCount")),
-        revenueMin: parseNumber(formData.get("revenueMin")),
-        revenueMax: parseNumber(formData.get("revenueMax")),
-        country: parseString(formData.get("country")),
-        state: parseString(formData.get("state")),
-        city: parseString(formData.get("city")),
-        technologies: parseList(formData.get("technologies")),
-        keywords: parseList(formData.get("keywords")),
-        isVerified: formData.get("isVerified") === "on",
-      },
+      data: v.data,
     });
+
+    invalidateAdminOverview();
 
     await audit({
       userId: user.id,
@@ -119,13 +136,17 @@ export async function deleteCompanyAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await admin();
-  const id = parseString(formData.get("id"));
+  const auth = await authorizeAction("leads:pool:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  if (!id) return fail("Company id is required.");
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("Company id is required.");
+  const id = idCheck.data;
 
   try {
     await prisma.company.delete({ where: { id } });
+    invalidateAdminOverview();
     await audit({
       userId: user.id,
       action: "company.delete",
@@ -148,35 +169,34 @@ export async function setCompanyAvailabilityAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await admin();
-  const id = parseString(formData.get("id"));
-  const status = parseString(formData.get("status"));
+  const auth = await authorizeAction("leads:pool:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  if (!id || !status) return fail("Company id and status are required.");
+  const v = validateSchema(setCompanyAvailabilitySchema, {
+    id: formData.get("id"),
+    status: formData.get("status"),
+  });
+  if (!v.ok) return v.result;
 
-  const allowed = ["AVAILABLE", "RESERVED", "LOCKED", "ARCHIVED"] as const;
-
-  if (!allowed.includes(status as (typeof allowed)[number])) {
-    return fail("Unsupported availability status.");
-  }
+  const { id, status } = v.data;
 
   try {
-    await prisma.company.update({
-      where: { id },
-      data: { status: status as (typeof allowed)[number] },
-    });
+    await prisma.$transaction([
+      prisma.company.update({
+        where: { id },
+        data: { status },
+      }),
+      prisma.lead.updateMany({
+        where: { companyId: id },
+        data: {
+          availability:
+            status === "LOCKED" || status === "ARCHIVED" ? "HIDDEN" : "PREVIEW",
+        },
+      }),
+    ]);
 
-    if (status === "LOCKED" || status === "ARCHIVED") {
-      await prisma.lead.updateMany({
-        where: { companyId: id },
-        data: { availability: "HIDDEN" },
-      });
-    } else {
-      await prisma.lead.updateMany({
-        where: { companyId: id },
-        data: { availability: "PREVIEW" },
-      });
-    }
+    invalidateAdminOverview();
 
     await audit({
       userId: user.id,
@@ -197,11 +217,14 @@ export async function verifyCompanyAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await admin();
-  const id = parseString(formData.get("id"));
-  const verified = formData.get("verified") === "true";
+  const auth = await authorizeAction("leads:pool:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  if (!id) return fail("Company id is required.");
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("Company id is required.");
+  const id = idCheck.data;
+  const verified = formData.get("verified") === "true";
 
   try {
     const existing = await prisma.company.findUnique({
@@ -218,6 +241,8 @@ export async function verifyCompanyAction(
         qualityScore: verified ? Math.max(existing.qualityScore, 50) : existing.qualityScore,
       },
     });
+
+    invalidateAdminOverview();
 
     await audit({
       userId: user.id,
@@ -237,18 +262,23 @@ export async function createContactAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  await admin();
+  const auth = await authorizeAction<{ id: string }>("leads:pool:write");
+  if (!auth.ok) return auth.result;
 
-  const companyId = parseString(formData.get("companyId"));
-  const firstName = parseString(formData.get("firstName"));
-  const lastName = parseString(formData.get("lastName"));
-  const email = parseString(formData.get("email"))?.toLowerCase();
+  const v = validateSchema(contactSchema, {
+    companyId: formData.get("companyId"),
+    firstName: formData.get("firstName"),
+    lastName: formData.get("lastName"),
+    email: formData.get("email"),
+    jobTitle: formData.get("jobTitle"),
+    department: formData.get("department"),
+    phone: formData.get("phone"),
+    linkedinUrl: formData.get("linkedinUrl"),
+  });
+  if (!v.ok) return v.result;
 
-  if (!companyId) return fail("Company is required.");
-  if (!firstName || !lastName) return fail("First and last name are required.");
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-    return fail("A valid email address is required.");
-  }
+  const { companyId, firstName, lastName, email, jobTitle, department, phone, linkedinUrl } =
+    v.data;
 
   try {
     const contact = await prisma.contact.create({
@@ -257,12 +287,14 @@ export async function createContactAction(
         firstName,
         lastName,
         email,
-        jobTitle: parseString(formData.get("jobTitle")),
-        department: parseString(formData.get("department")),
-        phone: parseString(formData.get("phone")),
-        linkedinUrl: parseString(formData.get("linkedinUrl")),
+        jobTitle,
+        department,
+        phone,
+        linkedinUrl,
       },
     });
+
+    invalidateAdminOverview();
 
     const lead = await prisma.lead.findFirst({
       where: { companyId },
@@ -303,16 +335,20 @@ export async function deleteContactAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await admin();
-  const id = parseString(formData.get("id"));
+  const auth = await authorizeAction("leads:pool:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  if (!id) return fail("Contact id is required.");
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("Contact id is required.");
+  const id = idCheck.data;
 
   try {
     const contact = await prisma.contact.delete({
       where: { id },
       select: { companyId: true },
     });
+    invalidateAdminOverview();
     await audit({
       userId: user.id,
       action: "contact.delete",
@@ -340,11 +376,28 @@ export async function importLeadsAction(
     total: number;
   }>
 > {
-  const user = await admin();
+  const auth = await authorizeAction<{
+    jobId: string;
+    imported: number;
+    duplicates: number;
+    invalid: number;
+    total: number;
+  }>("leads:import");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
+
   const file = formData.get("file");
 
   if (!(file instanceof File) || file.size === 0) {
     return fail("Choose a CSV or Excel file to import.");
+  }
+
+  if (file.size > MAX_IMPORT_BYTES) {
+    return fail("Import file exceeds the 10 MB size limit.");
+  }
+
+  if (!ALLOWED_IMPORT_EXT.test(file.name)) {
+    return fail("Only .csv, .tsv, or .txt files are supported.");
   }
 
   const text = await file.text();
@@ -370,24 +423,42 @@ export async function importLeadsAction(
     },
   });
 
+  // Pre-fetch existing companies by name in one query to avoid N+1 lookups.
+  const candidateNames = Array.from(
+    new Set(
+      parsed.rows
+        .filter((_, idx) => !invalidRows.has(idx + 1))
+        .map((r) => r.companyName.trim())
+    )
+  );
+  const existingCompanies =
+    candidateNames.length > 0
+      ? await prisma.company.findMany({
+          where: { name: { in: candidateNames } },
+          select: { name: true, domain: true },
+        })
+      : [];
+  const existingKeys = new Set(
+    existingCompanies.map((c) => `${c.name}::${c.domain ?? ""}`)
+  );
+
   let imported = 0;
   let duplicates = 0;
+  const createdCompanyIds: string[] = [];
 
   for (const [index, row] of parsed.rows.entries()) {
     if (invalidRows.has(index + 1)) continue;
 
     const name = row.companyName.trim();
+    const key = `${name}::${row.domain ?? ""}`;
+
+    if (existingKeys.has(key)) {
+      duplicates += 1;
+      continue;
+    }
+    existingKeys.add(key);
 
     try {
-      const existing = await prisma.company.findFirst({
-        where: { name, domain: row.domain ?? null },
-      });
-
-      if (existing) {
-        duplicates += 1;
-        continue;
-      }
-
       const company = await prisma.company.create({
         data: {
           name,
@@ -436,10 +507,7 @@ export async function importLeadsAction(
           availability: "PREVIEW",
         },
       });
-      await prisma.importJob.update({
-        where: { id: job.id },
-        data: { companies: { connect: { id: company.id } } },
-      });
+      createdCompanyIds.push(company.id);
 
       imported += 1;
     } catch (error) {
@@ -455,8 +523,13 @@ export async function importLeadsAction(
       importedRows: imported,
       duplicateRows: duplicates,
       completedAt: new Date(),
+      ...(createdCompanyIds.length > 0
+        ? { companies: { connect: createdCompanyIds.map((id) => ({ id })) } }
+        : {}),
     },
   });
+
+  invalidateAdminOverview();
 
   await audit({
     userId: user.id,

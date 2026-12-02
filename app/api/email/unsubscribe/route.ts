@@ -17,6 +17,8 @@ const page = (heading: string, message: string, status = 200) =>
     { status, headers: { "Content-Type": "text/html; charset=utf-8" } }
   );
 
+const TOKEN_RE = /^[a-f0-9]{16,64}$/i;
+
 /**
  * One-click unsubscribe. Adds the address to the global suppression list so
  * no future campaign can contact it.
@@ -24,8 +26,8 @@ const page = (heading: string, message: string, status = 200) =>
 export async function GET(request: NextRequest) {
   const token = request.nextUrl.searchParams.get("token");
 
-  if (!token) {
-    return page("Link not valid", "This unsubscribe link is missing its token.", 400);
+  if (!token || !TOKEN_RE.test(token)) {
+    return page("Link not valid", "This unsubscribe link is missing or invalid.", 400);
   }
 
   try {

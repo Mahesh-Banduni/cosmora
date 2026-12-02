@@ -2,7 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { requireUser } from "@/lib/auth";
+import { authorizeAction } from "@/lib/rbac";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { getCachedCreditBalance, invalidateCredits } from "@/lib/cache";
 import { runIcpMatch } from "@/lib/lead-matching";
 import {
   parseNaturalLanguageRequirements,
@@ -10,11 +12,18 @@ import {
   type ParsedRequirements,
 } from "@/lib/lead-intelligence";
 import {
+  addNoteSchema,
+  addTagSchema,
+  icpSchema,
+  idSchema,
+  parseRequirementsSchema,
+  updateLeadStatusSchema,
+  validateSchema,
+} from "@/lib/validation";
+import {
   fail,
   messageOf,
   ok,
-  parseList,
-  parseNumber,
   parseString,
   type ActionResult,
 } from "@/lib/utils";
@@ -27,45 +36,58 @@ export async function parseRequirementsAction(
   _prev: ActionResult<ParsedRequirements> | null,
   formData: FormData
 ): Promise<ActionResult<ParsedRequirements>> {
-  await requireUser();
-  const text = parseString(formData.get("requirements")) ?? "";
+  const auth = await authorizeAction<ParsedRequirements>("icps:write");
+  if (!auth.ok) return auth.result;
 
-  if (!text.trim()) return fail("Describe the customers you want to find.");
+  const v = validateSchema(parseRequirementsSchema, {
+    requirements: formData.get("requirements"),
+  });
+  if (!v.ok) return v.result;
 
-  return ok(await parseNaturalLanguageRequirements(text));
+  const rl = checkRateLimit(`ai-parse:${auth.user.id}`, {
+    limit: 20,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    return fail(`Rate limit reached. Try again in ${rl.retryAfterSec}s.`);
+  }
+
+  return ok(await parseNaturalLanguageRequirements(v.data.requirements));
 }
 
 export async function createIcpAction(
   _prev: ActionResult<{ id: string }> | null,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  const user = await requireUser();
+  const auth = await authorizeAction<{ id: string }>("icps:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  const name = parseString(formData.get("name"));
-  if (!name) return fail("Give your ICP a name.");
+  const v = validateSchema(icpSchema, {
+    name: formData.get("name"),
+    description: formData.get("description"),
+    naturalLanguageRequirements: formData.get("naturalLanguageRequirements"),
+    industries: formData.get("industries"),
+    countries: formData.get("countries"),
+    states: formData.get("states"),
+    cities: formData.get("cities"),
+    jobTitles: formData.get("jobTitles"),
+    technologies: formData.get("technologies"),
+    keywords: formData.get("keywords"),
+    exclusions: formData.get("exclusions"),
+    sizeMin: formData.get("sizeMin"),
+    sizeMax: formData.get("sizeMax"),
+    revenueMin: formData.get("revenueMin"),
+    revenueMax: formData.get("revenueMax"),
+  });
+  if (!v.ok) return v.result;
 
   try {
     const icp = await prisma.icp.create({
       data: {
-        name,
-        description: parseString(formData.get("description")),
+        ...v.data,
         userId: user.id,
         organizationId: user.organizationId,
-        naturalLanguageRequirements: parseString(
-          formData.get("naturalLanguageRequirements")
-        ),
-        industries: parseList(formData.get("industries")),
-        countries: parseList(formData.get("countries")),
-        states: parseList(formData.get("states")),
-        cities: parseList(formData.get("cities")),
-        jobTitles: parseList(formData.get("jobTitles")),
-        technologies: parseList(formData.get("technologies")),
-        keywords: parseList(formData.get("keywords")),
-        exclusions: parseList(formData.get("exclusions")),
-        sizeMin: parseNumber(formData.get("sizeMin")),
-        sizeMax: parseNumber(formData.get("sizeMax")),
-        revenueMin: parseNumber(formData.get("revenueMin")),
-        revenueMax: parseNumber(formData.get("revenueMax")),
       },
     });
 
@@ -80,35 +102,40 @@ export async function updateIcpAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
-  const id = parseString(formData.get("id"));
-  if (!id) return fail("ICP id is required.");
+  const auth = await authorizeAction("icps:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
+
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("ICP id is required.");
+  const id = idCheck.data;
 
   const existing = await prisma.icp.findFirst({ where: { id, userId: user.id } });
   if (!existing) return fail("You do not have access to that ICP.");
 
+  const v = validateSchema(icpSchema, {
+    name: parseString(formData.get("name")) ?? existing.name,
+    description: formData.get("description"),
+    naturalLanguageRequirements: formData.get("naturalLanguageRequirements"),
+    industries: formData.get("industries"),
+    countries: formData.get("countries"),
+    states: formData.get("states"),
+    cities: formData.get("cities"),
+    jobTitles: formData.get("jobTitles"),
+    technologies: formData.get("technologies"),
+    keywords: formData.get("keywords"),
+    exclusions: formData.get("exclusions"),
+    sizeMin: formData.get("sizeMin"),
+    sizeMax: formData.get("sizeMax"),
+    revenueMin: formData.get("revenueMin"),
+    revenueMax: formData.get("revenueMax"),
+  });
+  if (!v.ok) return v.result;
+
   try {
     await prisma.icp.update({
       where: { id },
-      data: {
-        name: parseString(formData.get("name")) ?? existing.name,
-        description: parseString(formData.get("description")),
-        naturalLanguageRequirements: parseString(
-          formData.get("naturalLanguageRequirements")
-        ),
-        industries: parseList(formData.get("industries")),
-        countries: parseList(formData.get("countries")),
-        states: parseList(formData.get("states")),
-        cities: parseList(formData.get("cities")),
-        jobTitles: parseList(formData.get("jobTitles")),
-        technologies: parseList(formData.get("technologies")),
-        keywords: parseList(formData.get("keywords")),
-        exclusions: parseList(formData.get("exclusions")),
-        sizeMin: parseNumber(formData.get("sizeMin")),
-        sizeMax: parseNumber(formData.get("sizeMax")),
-        revenueMin: parseNumber(formData.get("revenueMin")),
-        revenueMax: parseNumber(formData.get("revenueMax")),
-      },
+      data: v.data,
     });
 
     revalidatePath("/dashboard/icps");
@@ -123,9 +150,13 @@ export async function deleteIcpAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
-  const id = parseString(formData.get("id"));
-  if (!id) return fail("ICP id is required.");
+  const auth = await authorizeAction("icps:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
+
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("ICP id is required.");
+  const id = idCheck.data;
 
   const existing = await prisma.icp.findFirst({ where: { id, userId: user.id } });
   if (!existing) return fail("You do not have access to that ICP.");
@@ -139,9 +170,13 @@ export async function runMatchAction(
   _prev: ActionResult<{ matched: number; total: number }> | null,
   formData: FormData
 ): Promise<ActionResult<{ matched: number; total: number }>> {
-  const user = await requireUser();
-  const icpId = parseString(formData.get("icpId"));
-  if (!icpId) return fail("ICP id is required.");
+  const auth = await authorizeAction<{ matched: number; total: number }>("icps:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
+
+  const idCheck = validateSchema(idSchema, formData.get("icpId"));
+  if (!idCheck.ok) return fail("ICP id is required.");
+  const icpId = idCheck.data;
 
   const icp = await prisma.icp.findFirst({ where: { id: icpId, userId: user.id } });
   if (!icp) return fail("You do not have access to that ICP.");
@@ -166,24 +201,22 @@ export async function runMatchAction(
    Leads
    ========================================================================== */
 
-/** Current credit balance, derived from the ledger. */
+/** Current credit balance, cached and derived from the ledger. */
 export async function getCreditBalance(userId: string): Promise<number> {
-  const latest = await prisma.creditTransaction.findFirst({
-    where: { userId },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { balanceAfter: true },
-  });
-
-  return latest?.balanceAfter ?? 0;
+  return getCachedCreditBalance(userId);
 }
 
 export async function unlockLeadAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
-  const leadId = parseString(formData.get("leadId"));
-  if (!leadId) return fail("Lead id is required.");
+  const auth = await authorizeAction("leads:unlock");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
+
+  const idCheck = validateSchema(idSchema, formData.get("leadId"));
+  if (!idCheck.ok) return fail("Lead id is required.");
+  const leadId = idCheck.data;
 
   try {
     const outcome = await prisma.$transaction(async (tx) => {
@@ -243,6 +276,7 @@ export async function unlockLeadAction(
     });
 
     if (outcome.ok) {
+      invalidateCredits(user.id);
       revalidatePath("/dashboard/leads");
       revalidatePath("/dashboard/saved");
       revalidatePath("/dashboard");
@@ -259,9 +293,13 @@ export async function toggleSavedLeadAction(
   _prev: ActionResult<{ saved: boolean }> | null,
   formData: FormData
 ): Promise<ActionResult<{ saved: boolean }>> {
-  const user = await requireUser();
-  const leadId = parseString(formData.get("leadId"));
-  if (!leadId) return fail("Lead id is required.");
+  const auth = await authorizeAction<{ saved: boolean }>("leads:crm:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
+
+  const idCheck = validateSchema(idSchema, formData.get("leadId"));
+  if (!idCheck.ok) return fail("Lead id is required.");
+  const leadId = idCheck.data;
 
   const existing = await prisma.savedLead.findUnique({
     where: { leadId_userId: { leadId, userId: user.id } },
@@ -296,12 +334,18 @@ export async function addTagAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
-  const leadId = parseString(formData.get("leadId"));
-  const name = parseString(formData.get("name"));
-  const color = parseString(formData.get("color"));
+  const auth = await authorizeAction("leads:crm:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  if (!leadId || !name) return fail("Lead and tag name are required.");
+  const v = validateSchema(addTagSchema, {
+    leadId: formData.get("leadId"),
+    name: formData.get("name"),
+    color: formData.get("color"),
+  });
+  if (!v.ok) return v.result;
+
+  const { leadId, name, color } = v.data;
 
   const unlocked = await prisma.leadUnlock.findUnique({
     where: { leadId_userId: { leadId, userId: user.id } },
@@ -328,11 +372,15 @@ export async function removeTagAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
-  const leadId = parseString(formData.get("leadId"));
+  const auth = await authorizeAction("leads:crm:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
+
+  const idCheck = validateSchema(idSchema, formData.get("leadId"));
   const name = parseString(formData.get("name"));
 
-  if (!leadId || !name) return fail("Lead and tag name are required.");
+  if (!idCheck.ok || !name) return fail("Lead and tag name are required.");
+  const leadId = idCheck.data;
 
   const unlocked = await prisma.leadUnlock.findUnique({
     where: { leadId_userId: { leadId, userId: user.id } },
@@ -350,11 +398,17 @@ export async function addNoteAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
-  const leadId = parseString(formData.get("leadId"));
-  const body = parseString(formData.get("body"));
+  const auth = await authorizeAction("leads:crm:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  if (!leadId || !body) return fail("Lead and note text are required.");
+  const v = validateSchema(addNoteSchema, {
+    leadId: formData.get("leadId"),
+    body: formData.get("body"),
+  });
+  if (!v.ok) return v.result;
+
+  const { leadId, body } = v.data;
 
   const unlocked = await prisma.leadUnlock.findUnique({
     where: { leadId_userId: { leadId, userId: user.id } },
@@ -372,11 +426,14 @@ export async function deleteNoteAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
-  const id = parseString(formData.get("id"));
-  if (!id) return fail("Note id is required.");
+  const auth = await authorizeAction("leads:crm:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  await prisma.leadNote.deleteMany({ where: { id, userId: user.id } });
+  const idCheck = validateSchema(idSchema, formData.get("id"));
+  if (!idCheck.ok) return fail("Note id is required.");
+
+  await prisma.leadNote.deleteMany({ where: { id: idCheck.data, userId: user.id } });
   revalidatePath("/dashboard/leads");
   return ok(undefined, "Note deleted.");
 }
@@ -385,34 +442,28 @@ export async function updateLeadStatusAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  const user = await requireUser();
-  const leadId = parseString(formData.get("leadId"));
-  const status = parseString(formData.get("status"));
+  const auth = await authorizeAction("leads:crm:write");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  if (!leadId || !status) return fail("Lead and status are required.");
+  const v = validateSchema(updateLeadStatusSchema, {
+    leadId: formData.get("leadId"),
+    status: formData.get("status"),
+  });
+  if (!v.ok) return v.result;
 
-  const allowed = [
-    "NEW",
-    "CONTACTED",
-    "QUALIFIED",
-    "UNQUALIFIED",
-    "CONVERTED",
-    "DO_NOT_CONTACT",
-  ] as const;
-
-  if (!allowed.includes(status as (typeof allowed)[number])) {
-    return fail("Unsupported lead status.");
-  }
+  const { leadId, status } = v.data;
 
   const lead = await prisma.lead.findFirst({
     where: { id: leadId, unlocks: { some: { userId: user.id } } },
+    select: { id: true },
   });
 
   if (!lead) return fail("Unlock this lead before changing its status.");
 
   await prisma.lead.update({
     where: { id: leadId },
-    data: { status: status as (typeof allowed)[number] },
+    data: { status },
   });
 
   revalidatePath("/dashboard/leads");
@@ -426,11 +477,24 @@ export async function explainScoreAction(
   _prev: ActionResult<{ explanation: string }> | null,
   formData: FormData
 ): Promise<ActionResult<{ explanation: string }>> {
-  const user = await requireUser();
-  const leadId = parseString(formData.get("leadId"));
-  const icpId = parseString(formData.get("icpId"));
+  const auth = await authorizeAction<{ explanation: string }>("leads:explore");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
-  if (!leadId || !icpId) return fail("Lead and ICP are required.");
+  const leadCheck = validateSchema(idSchema, formData.get("leadId"));
+  const icpCheck = validateSchema(idSchema, formData.get("icpId"));
+
+  if (!leadCheck.ok || !icpCheck.ok) return fail("Lead and ICP are required.");
+  const leadId = leadCheck.data;
+  const icpId = icpCheck.data;
+
+  const rl = checkRateLimit(`ai-explain:${user.id}`, {
+    limit: 20,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    return fail(`Rate limit reached. Try again in ${rl.retryAfterSec}s.`);
+  }
 
   const score = await prisma.leadScore.findUnique({
     where: { leadId_icpId: { leadId, icpId } },

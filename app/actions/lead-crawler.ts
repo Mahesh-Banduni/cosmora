@@ -3,7 +3,10 @@
 import { revalidatePath } from "next/cache";
 
 import { prisma } from "@/lib/prisma";
-import { requireAdmin } from "@/lib/auth";
+import { authorizeAction } from "@/lib/rbac";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { invalidateAdminOverview } from "@/lib/cache";
+import { crawlerSearchSchema, validateSchema } from "@/lib/validation";
 import { findLeads } from "@/lib/tavily";
 import {
   normalizeCrawledRow,
@@ -19,14 +22,24 @@ export async function runLeadCrawlerAction(
   _prev: ActionResult<CrawlerResult> | null,
   formData: FormData
 ): Promise<ActionResult<CrawlerResult>> {
-  await requireAdmin();
+  const auth = await authorizeAction<CrawlerResult>("leads:crawl");
+  if (!auth.ok) return auth.result;
 
-  const industry = parseString(formData.get("industry"));
-  const location = parseString(formData.get("location"));
+  const v = validateSchema(crawlerSearchSchema, {
+    industry: formData.get("industry"),
+    location: formData.get("location"),
+  });
+  if (!v.ok) return v.result;
 
-  if (!industry || !location) {
-    return fail("Select both an industry and a location.");
+  const rl = checkRateLimit(`crawler:${auth.user.id}`, {
+    limit: 15,
+    windowMs: 60_000,
+  });
+  if (!rl.allowed) {
+    return fail(`Crawler rate limit reached. Try again in ${rl.retryAfterSec}s.`);
   }
+
+  const { industry, location } = v.data;
 
   try {
     const result = await findLeads({ industry, location });
@@ -46,10 +59,13 @@ export async function saveCrawledLeadsAction(
   _prev: ActionResult<CrawlerSaveSummary> | null,
   formData: FormData
 ): Promise<ActionResult<CrawlerSaveSummary>> {
-  const user = await requireAdmin();
+  const auth = await authorizeAction<CrawlerSaveSummary>("leads:crawl");
+  if (!auth.ok) return auth.result;
+  const user = auth.user;
 
   const rawRows = formData.get("rows");
   if (typeof rawRows !== "string") return fail("No lead rows were submitted.");
+  if (rawRows.length > 2_000_000) return fail("Submitted lead payload is too large.");
 
   let parsed: unknown;
   try {
@@ -61,6 +77,7 @@ export async function saveCrawledLeadsAction(
   if (!Array.isArray(parsed)) return fail("The lead data was malformed.");
 
   const rows = parsed
+    .slice(0, 500)
     .map(normalizeCrawledRow)
     .filter((row): row is CrawledLeadRow => row !== null && Boolean(row.companyName.trim()));
 
@@ -77,23 +94,32 @@ export async function saveCrawledLeadsAction(
     },
   });
 
+  // Pre-fetch existing companies in one query instead of N+1 lookups.
+  const candidateNames = Array.from(new Set(rows.map((r) => r.companyName.trim())));
+  const existingCompanies = await prisma.company.findMany({
+    where: { name: { in: candidateNames } },
+    select: { name: true, domain: true },
+  });
+  const existingKeys = new Set(
+    existingCompanies.map((c) => `${c.name}::${c.domain ?? ""}`)
+  );
+
   let imported = 0;
   let duplicates = 0;
   let invalid = 0;
+  const createdCompanyIds: string[] = [];
 
   for (const row of rows) {
     const name = row.companyName.trim();
+    const key = `${name}::${row.domain ?? ""}`;
+
+    if (existingKeys.has(key)) {
+      duplicates += 1;
+      continue;
+    }
+    existingKeys.add(key);
 
     try {
-      const existing = await prisma.company.findFirst({
-        where: { name, domain: row.domain ?? null },
-      });
-
-      if (existing) {
-        duplicates += 1;
-        continue;
-      }
-
       const company = await prisma.company.create({
         data: {
           name,
@@ -142,11 +168,7 @@ export async function saveCrawledLeadsAction(
           availability: "PREVIEW",
         },
       });
-
-      await prisma.importJob.update({
-        where: { id: job.id },
-        data: { companies: { connect: { id: company.id } } },
-      });
+      createdCompanyIds.push(company.id);
 
       imported += 1;
     } catch (error) {
@@ -163,8 +185,13 @@ export async function saveCrawledLeadsAction(
       duplicateRows: duplicates,
       invalidRows: invalid,
       completedAt: new Date(),
+      ...(createdCompanyIds.length > 0
+        ? { companies: { connect: createdCompanyIds.map((id) => ({ id })) } }
+        : {}),
     },
   });
+
+  invalidateAdminOverview();
 
   await audit({
     userId: user.id,
