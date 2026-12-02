@@ -194,16 +194,18 @@ async function main() {
   });
 
   /* -------------------------------------------------------------- Credits */
+  const welcomeAt = new Date(Date.now() - 1000);
   await prisma.creditTransaction.create({
     data: {
       userId: user.id,
       amount: 100,
-      balanceAfter: 99,
+      balanceAfter: 100,
       reason: "Welcome credits",
+      createdAt: welcomeAt,
     },
   });
 
-  // Net balance for the user is now 100 (100 granted, 1 spent on the unlock).
+  // Net balance for the user is now 99 (100 granted, 1 spent on the unlock).
   await prisma.creditTransaction.create({
     data: {
       userId: user.id,

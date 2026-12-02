@@ -22,12 +22,19 @@ export function FaqAccordion({ groups }: { groups: FaqGroup[] }) {
   const [open, setOpen] = useState<string | null>(groups[0]?.items[0]?.q ?? null);
 
   return (
-    <div className="flex flex-col gap-scale-lg-8">
+    <div className="flex flex-col gap-10">
       {groups.map((group) => (
-        <div key={group.id} id={group.id} className="flex flex-col gap-scale-md-5">
-          <h2 className="h4">{group.title}</h2>
+        <div key={group.id} id={group.id} className="scroll-mt-24 flex flex-col gap-4">
+          <div className="flex items-center justify-between border-b border-[var(--border)] pb-3">
+            <h2 className="text-[19px] font-semibold tracking-[-0.012em] text-[var(--text-primary)]">
+              {group.title}
+            </h2>
+            <span className="text-[12px] text-[var(--text-muted)]">
+              {group.items.length} questions
+            </span>
+          </div>
 
-          <ul className="flex flex-col gap-scale-sm-3">
+          <ul className="flex flex-col gap-3">
             {group.items.map((item) => {
               const isOpen = open === item.q;
               const panelId = `faq-panel-${group.id}-${item.q.replace(/\W+/g, "-").toLowerCase()}`;
@@ -35,7 +42,11 @@ export function FaqAccordion({ groups }: { groups: FaqGroup[] }) {
               return (
                 <li
                   key={item.q}
-                  className="overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--card)]"
+                  className={`overflow-hidden rounded-[var(--radius-xl)] border bg-[var(--card)] transition-all ${
+                    isOpen
+                      ? "border-[var(--input)] shadow-[var(--shadow-sm)]"
+                      : "border-[var(--border)] hover:border-[var(--input)]"
+                  }`}
                 >
                   <h3>
                     <button
@@ -43,14 +54,18 @@ export function FaqAccordion({ groups }: { groups: FaqGroup[] }) {
                       aria-expanded={isOpen}
                       aria-controls={panelId}
                       onClick={() => setOpen(isOpen ? null : item.q)}
-                      className="flex w-full items-center justify-between gap-scale-md-4 px-scale-md-5 py-scale-md-4 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                      className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-[var(--surface-hover)]"
                     >
-                      <span className="para-text-sm font-medium text-[var(--text-primary)]">
+                      <span className="text-[14px] font-semibold text-[var(--text-primary)]">
                         {item.q}
                       </span>
                       <span
                         aria-hidden
-                        className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--muted)] text-[var(--text-secondary)]"
+                        className={`flex size-7 shrink-0 items-center justify-center rounded-full transition-colors ${
+                          isOpen
+                            ? "bg-[var(--bg-2)] text-[var(--text-neutral)]"
+                            : "bg-[var(--muted)] text-[var(--text-secondary)]"
+                        }`}
                       >
                         {isOpen ? <Minus size={14} /> : <Plus size={14} />}
                       </span>
@@ -60,9 +75,9 @@ export function FaqAccordion({ groups }: { groups: FaqGroup[] }) {
                   {isOpen ? (
                     <div
                       id={panelId}
-                      className="border-t border-[var(--border)] px-scale-md-5 py-scale-md-4"
+                      className="border-t border-[var(--border)] bg-[var(--muted)]/35 px-5 py-4"
                     >
-                      <p className="para-text-sm text-[var(--text-secondary)]">
+                      <p className="text-[14px] leading-[1.65] text-[var(--text-secondary)]">
                         {item.a}
                       </p>
                     </div>

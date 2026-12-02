@@ -2,31 +2,37 @@ import type { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { PageHeader } from "@/app/components/dashboard/PageHeader";
-import { Card } from "@/app/components/dashboard/Card";
 import { LeadsExplorer, type LeadRow } from "@/app/components/dashboard/LeadsExplorer";
 import { getCreditBalance } from "@/app/actions/leads";
-import { formatNumber } from "@/lib/utils";
+import { firstSearchParam, type PageSearchParams } from "@/lib/search-params";
 
 export const dynamic = "force-dynamic";
 
 const PAGE_SIZE = 10;
+const LEAD_STATUSES = ["NEW", "CONTACTED", "QUALIFIED", "UNQUALIFIED", "CONVERTED", "DO_NOT_CONTACT"] as const;
 
 export default async function LeadsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; status?: string }>;
+  searchParams: PageSearchParams;
 }) {
   const user = await requireUser();
-  const { q, status } = await searchParams;
+  const params = await searchParams;
+  const q = firstSearchParam(params.q);
+  const status = firstSearchParam(params.status);
+  const page = firstSearchParam(params.page);
   const query = q?.trim() ?? "";
+  const statusFilter = LEAD_STATUSES.includes(status as (typeof LEAD_STATUSES)[number]) ? status! : "ALL";
+  const currentPage = Math.max(1, Number.parseInt(page ?? "1", 10) || 1);
 
   const where: Prisma.LeadWhereInput = {
     // Only companies the admin has made available are ever visible.
+    availability: { not: "HIDDEN" },
     company: {
       status: { in: ["AVAILABLE", "RESERVED"] },
     },
-    ...(status && status !== "ALL"
-      ? { status: status as Prisma.LeadWhereInput["status"] }
+    ...(statusFilter !== "ALL"
+      ? { status: statusFilter as Prisma.LeadWhereInput["status"] }
       : {}),
     ...(query
       ? {
@@ -36,10 +42,20 @@ export default async function LeadsPage({
             { company: { country: { contains: query, mode: "insensitive" } } },
             { company: { city: { contains: query, mode: "insensitive" } } },
             { company: { domain: { contains: query, mode: "insensitive" } } },
-            { contact: { email: { contains: query, mode: "insensitive" } } },
-            { contact: { firstName: { contains: query, mode: "insensitive" } } },
-            { contact: { lastName: { contains: query, mode: "insensitive" } } },
             { contact: { jobTitle: { contains: query, mode: "insensitive" } } },
+            // Only allow searching by contact PII on leads this user has unlocked.
+            {
+              AND: [
+                { unlocks: { some: { userId: user.id } } },
+                {
+                  OR: [
+                    { contact: { email: { contains: query, mode: "insensitive" } } },
+                    { contact: { firstName: { contains: query, mode: "insensitive" } } },
+                    { contact: { lastName: { contains: query, mode: "insensitive" } } },
+                  ],
+                },
+              ],
+            },
           ],
         }
       : {}),
@@ -51,7 +67,9 @@ export default async function LeadsPage({
       include: {
         company: true,
         contact: true,
+        unlocks: { where: { userId: user.id }, select: { id: true } },
         scores: {
+          where: { icp: { userId: user.id } },
           orderBy: { score: "desc" },
           take: 1,
           include: { icp: { select: { id: true, name: true } } },
@@ -64,6 +82,7 @@ export default async function LeadsPage({
         },
       },
       orderBy: { createdAt: "desc" },
+      skip: (currentPage - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
     }),
     prisma.lead.count({ where }),
@@ -76,10 +95,12 @@ export default async function LeadsPage({
       | { matchedCriteria?: string[] }
       | null
       | undefined;
+    const isUnlocked = lead.unlocks.length > 0;
 
     return {
       id: lead.id,
       availability: lead.availability,
+      isUnlocked,
       status: lead.status,
       company: {
         id: lead.company?.id ?? "",
@@ -106,23 +127,22 @@ export default async function LeadsPage({
       isSaved: lead.savedBy.length > 0,
       tags: lead.tags.map((tag) => ({ name: tag.name, color: tag.color })),
       notes: lead.notes.map((note) => ({ id: note.id, body: note.body })),
-      // Contact details stay hidden until the user spends a credit.
+      // Contact details stay hidden until THIS user spends a credit.
       contact:
-        lead.availability === "UNLOCKED"
-          ? lead.contact
-            ? {
-                id: lead.contact.id,
-                firstName: lead.contact.firstName,
-                lastName: lead.contact.lastName,
-                jobTitle: lead.contact.jobTitle,
-                email: lead.contact.email,
-                phone: lead.contact.phone,
-                linkedinUrl: lead.contact.linkedinUrl,
-              }
-            : null
+        isUnlocked && lead.contact
+          ? {
+              id: lead.contact.id,
+              firstName: lead.contact.firstName,
+              lastName: lead.contact.lastName,
+              jobTitle: lead.contact.jobTitle,
+              email: lead.contact.email,
+              phone: lead.contact.phone,
+              linkedinUrl: lead.contact.linkedinUrl,
+            }
           : null,
     };
   });
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
     <>
@@ -131,18 +151,16 @@ export default async function LeadsPage({
         description="Every lead here passed your ICP and is available to you. Unlock a lead to reveal full contact details."
       />
 
-      <Card>
-        <LeadsExplorer
-          leads={rows}
-          credits={credits}
-          query={query}
-          filter={status ?? "ALL"}
-        />
-      </Card>
+      <LeadsExplorer
+        leads={rows}
+        credits={credits}
+        query={query}
+        filter={statusFilter}
+        page={currentPage}
+        totalPages={totalPages}
+        totalResults={total}
+      />
 
-      <p className="para-text-xs text-[var(--text-muted)]">
-        Showing {formatNumber(rows.length)} of {formatNumber(total)} available leads.
-      </p>
     </>
   );
 }

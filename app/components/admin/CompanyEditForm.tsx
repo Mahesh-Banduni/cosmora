@@ -79,11 +79,11 @@ export default function CompanyEditForm({
   }, [state, router]);
 
   return (
-    <Card title="Edit company">
-      <form action={action} className="flex flex-col gap-scale-md-4">
+    <Card title="Edit company" description="Maintain the company profile and firmographic data.">
+      <form action={action} className="flex min-w-0 flex-col gap-5 sm:gap-6">
         <input type="hidden" name="id" value={company.id} />
 
-        <div className="grid gap-scale-sm-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid min-w-0 gap-4 sm:grid-cols-2 2xl:grid-cols-3">
           <Field
             id="name"
             label="Name"
@@ -152,27 +152,30 @@ export default function CompanyEditForm({
           />
         </div>
 
-        <div className="flex flex-col gap-scale-sm-2">
+        <div className="flex flex-col gap-2">
           <Label htmlFor="description">Description</Label>
           <textarea
             id="description"
             name="description"
-            rows={3}
+            rows={4}
             defaultValue={company.description ?? ""}
             className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-scale-md-3 py-scale-md-2 para-text-sm text-[var(--text-primary)]"
           />
         </div>
 
-        <div className="flex items-center gap-scale-sm-2">
+        <label htmlFor="isVerified" className="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5">
           <input
             id="isVerified"
             name="isVerified"
             type="checkbox"
             defaultChecked={company.isVerified}
-            className="size-4 accent-[var(--brand)]"
+            className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]"
           />
-          <Label htmlFor="isVerified">Verified</Label>
-        </div>
+          <span className="flex flex-col gap-0.5">
+            <span className="text-sm font-medium text-[var(--text-primary)]">Verified company</span>
+            <span className="text-xs leading-5 text-[var(--text-muted)]">Mark this record as reviewed and verified.</span>
+          </span>
+        </label>
 
         {state && !state.ok ? (
           <p role="alert" className="para-text-sm text-[var(--destructive)]">
@@ -184,7 +187,7 @@ export default function CompanyEditForm({
           <p className="para-text-xs text-[var(--success)]">{state.message}</p>
         ) : null}
 
-        <div>
+        <div className="flex justify-end border-t border-[var(--border)] pt-4">
           <SubmitButton />
         </div>
       </form>

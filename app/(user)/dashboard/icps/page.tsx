@@ -2,10 +2,11 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { PageHeader } from "@/app/components/dashboard/PageHeader";
-import { Card, EmptyState, Badge } from "@/app/components/dashboard/Card";
+import { Card, EmptyState } from "@/app/components/dashboard/Card";
+import { IcpCards, type IcpCardData } from "@/app/components/dashboard/IcpCards";
 import Button from "@/app/components/ui/store/Button";
 import { Target, Plus } from "lucide-react";
-import { formatDateTime, formatNumber } from "@/lib/utils";
+import { formatDateTime } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,17 @@ export default async function IcpsPage() {
       scores: { select: { id: true } },
     },
   });
+  const rows: IcpCardData[] = icps.map((icp) => ({
+    id: icp.id,
+    name: icp.name,
+    description: icp.description,
+    isActive: icp.isActive,
+    industries: icp.industries.length,
+    countries: icp.countries.length,
+    jobTitles: icp.jobTitles.length,
+    exclusions: icp.exclusions.length,
+    matchedLabel: icp.lastMatchedAt ? `Matched ${formatDateTime(icp.lastMatchedAt)}` : "Never matched",
+  }));
 
   return (
     <>
@@ -52,68 +64,7 @@ export default async function IcpsPage() {
           />
         </Card>
       ) : (
-        <div className="grid gap-scale-md-5 md:grid-cols-2 xl:grid-cols-3">
-          {icps.map((icp) => (
-            <Card key={icp.id} className="flex flex-col gap-scale-sm-4">
-              <div className="flex flex-col gap-scale-sm-2">
-                <div className="flex flex-wrap items-center gap-scale-sm-2">
-                  <Link
-                    href={`/dashboard/icps/${icp.id}`}
-                    className="h6 underline-offset-2 hover:underline"
-                  >
-                    {icp.name}
-                  </Link>
-                  {icp.isActive ? (
-                    <Badge tone="success">Active</Badge>
-                  ) : (
-                    <Badge tone="neutral">Paused</Badge>
-                  )}
-                </div>
-
-                {icp.description ? (
-                  <p className="para-text-xs text-[var(--text-secondary)]">
-                    {icp.description}
-                  </p>
-                ) : null}
-              </div>
-
-              <dl className="grid grid-cols-2 gap-scale-sm-3">
-                {[
-                  { label: "Industries", value: icp.industries.length },
-                  { label: "Countries", value: icp.countries.length },
-                  { label: "Job titles", value: icp.jobTitles.length },
-                  { label: "Exclusions", value: icp.exclusions.length },
-                ].map((item) => (
-                  <div
-                    key={item.label}
-                    className="flex flex-col gap-scale-sm-1 rounded-lg bg-[var(--muted)] px-scale-sm-3 py-scale-sm-2"
-                  >
-                    <dt className="para-text-xxs uppercase tracking-wider text-[var(--text-muted)]">
-                      {item.label}
-                    </dt>
-                    <dd className="para-text-sm font-semibold text-[var(--text-primary)]">
-                      {formatNumber(item.value)}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-
-              <div className="mt-auto flex items-center justify-between gap-scale-sm-3 border-t border-[var(--border)] pt-scale-sm-3">
-                <span className="para-text-xxs text-[var(--text-muted)]">
-                  {icp.lastMatchedAt
-                    ? `Matched ${formatDateTime(icp.lastMatchedAt)}`
-                    : "Never matched"}
-                </span>
-                <Link
-                  href={`/dashboard/icps/${icp.id}`}
-                  className="para-text-xs font-medium text-[var(--text-primary)] underline-offset-2 hover:underline"
-                >
-                  Open
-                </Link>
-              </div>
-            </Card>
-          ))}
-        </div>
+        <IcpCards icps={rows} />
       )}
     </>
   );

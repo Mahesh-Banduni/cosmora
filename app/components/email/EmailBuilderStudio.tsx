@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useActionState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useFormStatus } from "react-dom";
-import { Loader2, Sparkles, Code2, LayoutTemplate, Wand2 } from "lucide-react";
+import { Loader2, Code2, LayoutTemplate, Check } from "lucide-react";
 import { Card } from "@/app/components/dashboard/Card";
 import Button from "@/app/components/ui/store/Button";
 import Input from "@/app/components/ui/store/Input";
@@ -16,22 +16,12 @@ import {
   starterBlocks,
   type EmailBlock,
 } from "@/app/components/email/VisualEmailBuilder";
-import {
-  generateEmailAction,
-  saveEmailTemplateAction,
-} from "@/app/actions/campaigns";
+import { saveEmailTemplateAction } from "@/app/actions/campaigns";
 import type { ActionResult } from "@/lib/action-result";
-import type { GeneratedEmail } from "@/lib/lead-intelligence";
 
-type Mode = "ai" | "visual" | "html";
+type Mode = "visual" | "html";
 
 const MODE_META: { value: Mode; label: string; icon: React.ReactNode; hint: string }[] = [
-  {
-    value: "ai",
-    label: "AI generator",
-    icon: <Wand2 size={15} aria-hidden />,
-    hint: "Describe the offer and let AI draft subject, body and CTA.",
-  },
   {
     value: "visual",
     label: "Visual builder",
@@ -70,7 +60,7 @@ function SubmitButton({
 }
 
 export function EmailBuilderStudio() {
-  const [mode, setMode] = useState<Mode>("ai");
+  const [mode, setMode] = useState<Mode>("visual");
 
   const [subject, setSubject] = useState("");
   const [previewText, setPreviewText] = useState("");
@@ -79,35 +69,31 @@ export function EmailBuilderStudio() {
 
   const visualHtml = useMemo(() => blocksToHtml(blocks), [blocks]);
   const effectiveHtml = mode === "visual" ? visualHtml : html;
-  const templateMode = mode === "visual" ? "VISUAL" : mode === "ai" ? "AI" : "HTML";
+  const templateMode = mode === "visual" ? "VISUAL" : "HTML";
 
   return (
-    <div className="flex flex-col gap-scale-md-6">
+    <div className="flex min-w-0 flex-col gap-5 sm:gap-6 lg:gap-8">
       <Card
         title="How do you want to create this email?"
-        description="All three modes produce the same email. Switch at any time."
+        description="Choose the editor that fits your workflow. You can switch at any time."
       >
-        <div className="grid gap-scale-sm-4 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           {MODE_META.map((item) => (
             <button
               key={item.value}
               type="button"
               onClick={() => setMode(item.value)}
               aria-pressed={mode === item.value}
-              className={`
-                flex flex-col items-start gap-scale-sm-2 rounded-xl border p-scale-md-4 text-left transition
-                ${
-                  mode === item.value
-                    ? "border-[var(--brand)] bg-[var(--surface-hover)]"
-                    : "border-[var(--border)] hover:bg-[var(--surface-hover)]"
-                }
-              `}
+              className={`dashboard-subpanel group relative flex min-h-[132px] min-w-0 flex-col items-start gap-3 rounded-xl border p-4 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] sm:p-5 ${mode === item.value ? "border-[var(--brand)] bg-[var(--surface-hover)] ring-1 ring-[var(--brand)] shadow-sm" : "border-[var(--border)] hover:border-[var(--brand)] hover:bg-[var(--surface-hover)]"}`}
             >
-              <span className="flex items-center gap-scale-sm-2 h7">
-                {item.icon}
-                {item.label}
+              <span className="flex w-full items-start justify-between gap-3">
+                <span className={`flex size-9 shrink-0 items-center justify-center rounded-lg border ${mode === item.value ? "border-[var(--brand)] bg-white text-[var(--brand)]" : "border-[var(--border)] bg-[var(--muted)] text-[var(--text-secondary)]"}`}>
+                  {item.icon}
+                </span>
+                {mode === item.value ? <span className="inline-flex items-center gap-1 rounded-full bg-[var(--brand)] px-2 py-1 text-[10px] font-semibold text-[var(--brand-foreground)]"><Check size={12} aria-hidden />Selected</span> : null}
               </span>
-              <span className="para-text-xxs text-[var(--text-secondary)]">
+              <span className="text-sm font-semibold text-[var(--text-primary)]">{item.label}</span>
+              <span className="text-xs leading-5 text-[var(--text-secondary)]">
                 {item.hint}
               </span>
             </button>
@@ -115,18 +101,8 @@ export function EmailBuilderStudio() {
         </div>
       </Card>
 
-      <div className="grid gap-scale-md-6 xl:grid-cols-2">
-        <div className="flex flex-col gap-scale-md-6">
-          {mode === "ai" ? (
-            <AiGenerator
-              onGenerated={(generated) => {
-                setSubject(generated.subject);
-                setPreviewText(generated.previewText);
-                setHtml(generated.bodyHtml);
-              }}
-            />
-          ) : null}
-
+      <div className="grid min-w-0 items-start gap-5 sm:gap-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)] xl:gap-7 2xl:gap-8">
+        <div className="flex min-w-0 flex-col gap-5 sm:gap-6">
           {mode === "visual" ? (
             <Card
               title="Compose"
@@ -146,7 +122,7 @@ export function EmailBuilderStudio() {
                   spellCheck={false}
                   placeholder="<!doctype html>…"
                   aria-label="Email HTML"
-                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 font-mono text-[13px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand)] focus:outline-none"
+                  className="min-h-[360px] w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 font-mono text-[12px] leading-6 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand)] focus:outline-none sm:min-h-[480px]"
                 />
                 <p className="para-text-xxs text-[var(--text-muted)]">
                   Use merge tokens such as {"{{firstName}}"} or {"{{company}}"} to
@@ -194,117 +170,6 @@ export function EmailBuilderStudio() {
         <EmailPreview html={effectiveHtml} subject={subject} previewText={previewText} />
       </div>
     </div>
-  );
-}
-
-function AiGenerator({
-  onGenerated,
-}: {
-  onGenerated: (generated: GeneratedEmail) => void;
-}) {
-  const [state, action, isPending] = useActionState<
-    ActionResult<GeneratedEmail> | null,
-    FormData
-  >(generateEmailAction, null);
-
-  useEffect(() => {
-    if (state?.ok && state.data) {
-      onGenerated(state.data);
-    }
-  }, [state, onGenerated]);
-
-  return (
-    <Card
-      title="AI generator"
-      description="Give the model context and it drafts a complete first email."
-    >
-      <form action={action} className="flex flex-col gap-scale-sm-4">
-        <div className="flex flex-col gap-scale-sm-2">
-          <Label htmlFor="productOrService">What are you selling?</Label>
-          <Input
-            id="productOrService"
-            name="productOrService"
-            required
-            placeholder="A revenue intelligence platform"
-          />
-        </div>
-
-        <div className="flex flex-col gap-scale-sm-2">
-          <Label htmlFor="valueProposition">Value proposition</Label>
-          <Input
-            id="valueProposition"
-            name="valueProposition"
-            placeholder="Forecast revenue and spot risk before the quarter closes"
-          />
-        </div>
-
-        <div className="grid gap-scale-sm-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-scale-sm-2">
-            <Label htmlFor="audience">Audience</Label>
-            <Input
-              id="audience"
-              name="audience"
-              placeholder="VP Sales at mid-market SaaS companies"
-            />
-          </div>
-          <div className="flex flex-col gap-scale-sm-2">
-            <Label htmlFor="tone">Tone</Label>
-            <Input id="tone" name="tone" defaultValue="Professional and concise" />
-          </div>
-        </div>
-
-        <div className="grid gap-scale-sm-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-scale-sm-2">
-            <Label htmlFor="callToAction">Call to action</Label>
-            <Input
-              id="callToAction"
-              name="callToAction"
-              placeholder="Book a 15-minute walkthrough"
-            />
-          </div>
-          <div className="flex flex-col gap-scale-sm-2">
-            <Label htmlFor="senderName">Sender name</Label>
-            <Input id="senderName" name="senderName" placeholder="Alex Morgan" />
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-scale-sm-2">
-          <Label htmlFor="instructions">Extra instructions</Label>
-          <Input
-            id="instructions"
-            name="instructions"
-            placeholder="Keep it under 90 words, mention compliance"
-          />
-        </div>
-
-        {state && !state.ok ? (
-          <p role="alert" className="para-text-sm text-[var(--destructive)]">
-            {state.error}
-          </p>
-        ) : null}
-
-        {state?.ok ? (
-          <p role="status" className="para-text-sm text-[var(--success)]">
-            {state.message}
-          </p>
-        ) : null}
-
-        <SubmitButton
-          pendingLabel="Generating…"
-          variant="secondary"
-          icon={<Sparkles size={15} aria-hidden />}
-          className="w-fit"
-        >
-          Generate email
-        </SubmitButton>
-
-        {isPending ? (
-          <p className="para-text-xs text-[var(--text-muted)]">
-            This usually takes a few seconds.
-          </p>
-        ) : null}
-      </form>
-    </Card>
   );
 }
 

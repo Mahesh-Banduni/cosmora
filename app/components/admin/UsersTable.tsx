@@ -15,6 +15,7 @@ import {
 } from "@/app/components/ui/store/Table";
 import { Card, Badge } from "@/app/components/dashboard/Card";
 import Button from "@/app/components/ui/store/Button";
+import Pagination from "@/app/components/ui/store/Pagination";
 import Modal from "@/app/components/ui/store/Modal";
 import Input from "@/app/components/ui/store/Input";
 import Label from "@/app/components/ui/store/Label";
@@ -220,6 +221,10 @@ export function UsersTable({
   currentUserId: string;
 }) {
   const [search, setSearch] = useState("");
+  const [role, setRole] = useState("ALL");
+  const [status, setStatus] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
 
   const filtered = users.filter((user) => {
     if (!search.trim()) return true;
@@ -230,16 +235,29 @@ export function UsersTable({
       (user.organizationName ?? "").toLowerCase().includes(needle)
     );
   });
+  const scoped = filtered.filter((user) =>
+    (role === "ALL" || user.role === role) && (status === "ALL" || user.status === status)
+  );
+  const totalPages = Math.max(1, Math.ceil(scoped.length / pageSize));
+  const pageRows = scoped.slice((page - 1) * pageSize, page * pageSize);
 
   return (
     <Card>
       <div className="flex flex-col gap-scale-md-4">
-        <Input
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="Search by name, email or organization…"
-          aria-label="Search users"
-        />
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_180px_180px]">
+          <Input
+            value={search}
+            onChange={(event) => { setSearch(event.target.value); setPage(1); }}
+            placeholder="Search by name, email or organization…"
+            aria-label="Search users"
+          />
+          <select value={role} onChange={(event) => { setRole(event.target.value); setPage(1); }} aria-label="Filter by role" className="h-10 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm">
+            <option value="ALL">All roles</option><option value="ADMIN">Admin</option><option value="USER">User</option>
+          </select>
+          <select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }} aria-label="Filter by status" className="h-10 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm">
+            <option value="ALL">All statuses</option><option value="ACTIVE">Active</option><option value="INVITED">Invited</option><option value="SUSPENDED">Suspended</option>
+          </select>
+        </div>
 
         <Table>
           <TableHeader>
@@ -254,7 +272,7 @@ export function UsersTable({
           </TableHeader>
 
           <TableBody>
-            {filtered.map((user) => (
+            {pageRows.map((user) => (
               <UserRowItem
                 key={user.id}
                 user={user}
@@ -265,9 +283,10 @@ export function UsersTable({
           </TableBody>
         </Table>
 
-        {filtered.length === 0 ? (
+        {scoped.length === 0 ? (
           <p className="para-text-sm text-[var(--text-muted)]">No users match that search.</p>
         ) : null}
+        <Pagination currentPage={page} totalPages={totalPages} totalResults={scoped.length} onPageChange={setPage} />
       </div>
     </Card>
   );
@@ -407,42 +426,55 @@ function UserRowItem({
       </TableCell>
 
       <TableCell>
-        <div className="flex flex-wrap items-center justify-end gap-scale-sm-2">
-          <form action={creditAction} className="flex items-center gap-scale-sm-1">
-            <input type="hidden" name="id" value={user.id} />
-            <input
-              type="number"
-              name="amount"
-              defaultValue={25}
-              aria-label={`Credit amount for ${user.name}`}
-              className="h-9 w-20 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 text-xs text-[var(--text-primary)]"
-            />
-            <SubmitButton
-              pendingLabel="…"
-              variant="outline"
-              className="h-9 px-2.5"
-              icon={<Coins size={13} aria-hidden />}
-            >
-              Add
-            </SubmitButton>
-          </form>
+        <div className="flex flex-col items-end gap-1">
+          <div className="flex flex-wrap items-center justify-end gap-scale-sm-2">
+            <form action={creditAction} className="flex items-center gap-scale-sm-1">
+              <input type="hidden" name="id" value={user.id} />
+              <input
+                type="number"
+                name="amount"
+                defaultValue={25}
+                aria-label={`Credit amount for ${user.name}`}
+                className="h-9 w-20 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2 text-xs text-[var(--text-primary)]"
+              />
+              <SubmitButton
+                pendingLabel="…"
+                variant="outline"
+                className="h-9 px-2.5"
+                icon={<Coins size={13} aria-hidden />}
+              >
+                Adjust
+              </SubmitButton>
+            </form>
 
-          <form action={statusAction}>
-            <input type="hidden" name="id" value={user.id} />
-            <input
-              type="hidden"
-              name="status"
-              value={user.status === "SUSPENDED" ? "ACTIVE" : "SUSPENDED"}
-            />
-            <SubmitButton
-              pendingLabel="…"
-              variant="ghost"
-              className="h-9 px-2.5"
-              disabled={isSelf}
-            >
-              {user.status === "SUSPENDED" ? "Restore" : "Suspend"}
-            </SubmitButton>
-          </form>
+            <form action={statusAction}>
+              <input type="hidden" name="id" value={user.id} />
+              <input
+                type="hidden"
+                name="status"
+                value={user.status === "SUSPENDED" ? "ACTIVE" : "SUSPENDED"}
+              />
+              <SubmitButton
+                pendingLabel="…"
+                variant="ghost"
+                className="h-9 px-2.5"
+                disabled={isSelf}
+              >
+                {user.status === "SUSPENDED" ? "Restore" : "Suspend"}
+              </SubmitButton>
+            </form>
+          </div>
+          {((creditState && !creditState.ok && creditState.error) ||
+            (statusState && !statusState.ok && statusState.error) ||
+            (roleState && !roleState.ok && roleState.error) ||
+            (orgState && !orgState.ok && orgState.error)) ? (
+            <p role="alert" className="para-text-xxs text-[var(--destructive)]">
+              {(creditState && !creditState.ok && creditState.error) ||
+                (statusState && !statusState.ok && statusState.error) ||
+                (roleState && !roleState.ok && roleState.error) ||
+                (orgState && !orgState.ok && orgState.error)}
+            </p>
+          ) : null}
         </div>
       </TableCell>
     </TableRow>

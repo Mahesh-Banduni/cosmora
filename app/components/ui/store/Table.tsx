@@ -15,7 +15,7 @@ export function Table({
       `}
     >
       <table
-        className="w-full caption-bottom text-[13px] leading-[1.5]"
+        className="w-full min-w-[680px] caption-bottom text-[13px] leading-[1.5]"
         {...props}
       />
     </div>

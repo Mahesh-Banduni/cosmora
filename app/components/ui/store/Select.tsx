@@ -7,6 +7,7 @@ import {
   createContext,
   useRef,
   useEffect,
+  useId,
 } from "react";
 import {
   ChevronDownIcon,
@@ -361,7 +362,7 @@ export function SelectTrigger({
       aria-haspopup="listbox"
       aria-expanded={open}
       className={cn(
-        "flex w-full items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--input)] bg-[var(--surface)] px-scale-sm-3! h-scale-sm-10! text-[14px] leading-[1.45] shadow-[var(--shadow-xs)] transition-[border-color,box-shadow] duration-150 outline-none select-none focus:border-[var(--ring)] focus:ring-2 focus:ring-[color-mix(in_srgb,var(--ring)_22%,transparent)] hover:border-[color-mix(in_srgb,var(--input)_100%,var(--text-muted)_40%)] disabled:cursor-not-allowed disabled:opacity-60 data-[size=sm]:h-8 cursor-pointer text-left text-[var(--text-primary)] aria-[invalid=true]:border-[var(--destructive)]",
+        "flex w-full items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--input)] bg-[var(--surface)] px-scale-sm-3! py-scale-sm-3! text-[14px] leading-[1.45] shadow-[var(--shadow-xs)] transition-[border-color,box-shadow] duration-150 outline-none select-none focus:border-[var(--ring)] focus:ring-2 focus:ring-[color-mix(in_srgb,var(--ring)_22%,transparent)] hover:border-[color-mix(in_srgb,var(--input)_100%,var(--text-muted)_40%)] disabled:cursor-not-allowed disabled:opacity-60 data-[size=sm]:h-8 cursor-pointer text-left text-[var(--text-primary)] aria-[invalid=true]:border-[var(--destructive)]",
         className
       )}
       {...props}
@@ -698,11 +699,9 @@ export function SelectItem({
   const itemRef =
     useRef<HTMLDivElement | null>(null);
 
-  const idRef = useRef<string>(
-    `select-item-${normalizedValue}-${Math.random()
-      .toString(36)
-      .slice(2)}`
-  );
+  // useId is stable across server and client; Math.random here caused a
+  // hydration mismatch because each render produced a different id.
+  const itemId = `select-item-${useId().replace(/:/g, "")}`;
 
   const isSelected =
     value === normalizedValue;
@@ -723,7 +722,7 @@ export function SelectItem({
       normalizedValue,
       labelText || normalizedValue,
       itemRef.current,
-      idRef.current
+      itemId
     );
 
     return () => {
@@ -769,7 +768,7 @@ export function SelectItem({
   return (
     <div
       ref={itemRef}
-      id={idRef.current}
+      id={itemId}
       role="option"
       aria-selected={isSelected}
       tabIndex={-1}

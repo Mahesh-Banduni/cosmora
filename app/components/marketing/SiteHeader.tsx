@@ -1,6 +1,9 @@
 import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
 import Button from "@/app/components/ui/store/Button";
+import { BrandMark } from "@/app/components/marketing/BrandMark";
+import { MobileNav } from "@/app/components/marketing/MobileNav";
 
 /** Primary navigation shared by every marketing page. */
 const NAV_LINKS = [
@@ -22,24 +25,24 @@ export async function SiteHeader({ active }: { active?: string }) {
   const ctaLabel = user ? "Open workspace" : "Start free";
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--background)_88%,transparent)] backdrop-blur">
-      <div className="section-container flex items-center justify-between gap-scale-md-4 py-scale-md-4">
+    <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--background)_88%,transparent)] backdrop-blur-md">
+      <div className="section-container relative flex h-16 items-center justify-between gap-4">
         <Link
           href="/"
           aria-label="Cosmora home"
-          className="flex items-center gap-scale-sm-2"
+          className="flex items-center gap-2.5 transition-opacity hover:opacity-90"
         >
-          <span
-            aria-hidden
-            className="flex size-9 items-center justify-center rounded-[var(--radius-md)] bg-[var(--brand)] para-text-sm font-bold text-[var(--brand-foreground)]"
-          >
-            C
+          <BrandMark size={32} />
+          <span className="font-heading text-[17px] font-bold tracking-[-0.02em] text-[var(--text-primary)]">
+            Cosmora
           </span>
-          <span className="h6">Cosmora</span>
         </Link>
 
-        <nav aria-label="Main" className="hidden md:block">
-          <ul className="flex items-center gap-scale-sm-1">
+        <nav
+          aria-label="Main"
+          className="hidden rounded-full border border-[var(--border)] bg-[color-mix(in_srgb,var(--muted)_65%,transparent)] p-1 md:block"
+        >
+          <ul className="flex items-center gap-0.5">
             {NAV_LINKS.map((link) => {
               const isActive = active === link.href;
               return (
@@ -47,10 +50,10 @@ export async function SiteHeader({ active }: { active?: string }) {
                   <Link
                     href={link.href}
                     aria-current={isActive ? "page" : undefined}
-                    className={`inline-flex h-9 items-center rounded-[var(--radius-md)] px-scale-sm-3 para-text-sm transition-colors ${
+                    className={`inline-flex h-8 items-center rounded-full px-3.5 text-[13px] transition-all ${
                       isActive
-                        ? "bg-[var(--muted)] font-medium text-[var(--text-primary)]"
-                        : "text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                        ? "bg-[var(--card)] font-semibold text-[var(--text-primary)] shadow-[var(--shadow-xs)]"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     }`}
                   >
                     {link.label}
@@ -61,15 +64,31 @@ export async function SiteHeader({ active }: { active?: string }) {
           </ul>
         </nav>
 
-        <div className="flex shrink-0 items-center gap-scale-sm-3">
+        <div className="flex shrink-0 items-center gap-2.5">
           {user ? null : (
             <Link href="/login" className="hidden sm:block">
-              <Button variant="ghost">Sign in</Button>
+              <Button variant="ghost" size="md">
+                Sign in
+              </Button>
             </Link>
           )}
-          <Link href={ctaHref}>
-            <Button variant="primary">{ctaLabel}</Button>
+          <Link href={ctaHref} className="hidden sm:block">
+            <Button
+              variant="primary"
+              size="md"
+              icon={<ArrowRight size={14} />}
+            >
+              {ctaLabel}
+            </Button>
           </Link>
+
+          <MobileNav
+            links={NAV_LINKS}
+            active={active}
+            isSignedIn={Boolean(user)}
+            ctaHref={ctaHref}
+            ctaLabel={ctaLabel}
+          />
         </div>
       </div>
     </header>

@@ -1,25 +1,64 @@
+import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { PageHeader } from "@/app/components/dashboard/PageHeader";
-import { Card, EmptyState, Badge } from "@/app/components/dashboard/Card";
+import { Card, EmptyState } from "@/app/components/dashboard/Card";
+import Button from "@/app/components/ui/store/Button";
 import { LeadsExplorer, type LeadRow } from "@/app/components/dashboard/LeadsExplorer";
 import { getCreditBalance } from "@/app/actions/leads";
-import { formatNumber } from "@/lib/utils";
+import type { Prisma } from "@/lib/generated/prisma/client";
+import { firstSearchParam, type PageSearchParams } from "@/lib/search-params";
 
 export const dynamic = "force-dynamic";
 
-export default async function SavedLeadsPage() {
+const PAGE_SIZE = 10;
+const LEAD_STATUSES = ["NEW", "CONTACTED", "QUALIFIED", "UNQUALIFIED", "CONVERTED", "DO_NOT_CONTACT"] as const;
+
+export default async function SavedLeadsPage({ searchParams }: { searchParams: PageSearchParams }) {
   const user = await requireUser();
+  const params = await searchParams;
+  const q = firstSearchParam(params.q);
+  const status = firstSearchParam(params.status);
+  const page = firstSearchParam(params.page);
+  const query = q?.trim() ?? "";
+  const statusFilter = LEAD_STATUSES.includes(status as (typeof LEAD_STATUSES)[number]) ? status! : "ALL";
+  const currentPage = Math.max(1, Number.parseInt(page ?? "1", 10) || 1);
+  const leadWhere: Prisma.LeadWhereInput = {
+    availability: { not: "HIDDEN" },
+    company: { status: { in: ["AVAILABLE", "RESERVED"] } },
+    ...(statusFilter !== "ALL" ? { status: statusFilter as Prisma.LeadWhereInput["status"] } : {}),
+    ...(query ? { OR: [
+      { company: { name: { contains: query, mode: "insensitive" } } },
+      { company: { industry: { contains: query, mode: "insensitive" } } },
+      { company: { city: { contains: query, mode: "insensitive" } } },
+      { company: { country: { contains: query, mode: "insensitive" } } },
+      {
+        AND: [
+          { unlocks: { some: { userId: user.id } } },
+          {
+            OR: [
+              { contact: { email: { contains: query, mode: "insensitive" } } },
+              { contact: { firstName: { contains: query, mode: "insensitive" } } },
+              { contact: { lastName: { contains: query, mode: "insensitive" } } },
+            ],
+          },
+        ],
+      },
+    ] } : {}),
+  };
+  const where: Prisma.SavedLeadWhereInput = { userId: user.id, lead: leadWhere };
 
   const [saved, total, credits] = await Promise.all([
     prisma.savedLead.findMany({
-      where: { userId: user.id },
+      where,
       include: {
         lead: {
           include: {
             company: true,
             contact: true,
+            unlocks: { where: { userId: user.id }, select: { id: true } },
             scores: {
+              where: { icp: { userId: user.id } },
               orderBy: { score: "desc" },
               take: 1,
               include: { icp: { select: { id: true, name: true } } },
@@ -30,11 +69,13 @@ export default async function SavedLeadsPage() {
         },
       },
       orderBy: { createdAt: "desc" },
-      take: 50,
+      skip: (currentPage - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
     }),
-    prisma.savedLead.count({ where: { userId: user.id } }),
+    prisma.savedLead.count({ where }),
     getCreditBalance(user.id),
   ]);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const rows: LeadRow[] = saved
     .filter((entry) => entry.lead.company)
@@ -45,10 +86,12 @@ export default async function SavedLeadsPage() {
         | { matchedCriteria?: string[] }
         | null
         | undefined;
+      const isUnlocked = lead.unlocks.length > 0;
 
       return {
         id: lead.id,
         availability: lead.availability,
+        isUnlocked,
         status: lead.status,
         company: {
           id: lead.company!.id,
@@ -76,7 +119,7 @@ export default async function SavedLeadsPage() {
         tags: lead.tags.map((tag) => ({ name: tag.name, color: tag.color })),
         notes: lead.notes.map((note) => ({ id: note.id, body: note.body })),
         contact:
-          lead.availability === "UNLOCKED" && lead.contact
+          isUnlocked && lead.contact
             ? {
                 id: lead.contact.id,
                 firstName: lead.contact.firstName,
@@ -97,20 +140,18 @@ export default async function SavedLeadsPage() {
         description="Leads you bookmarked, with their tags, notes and match scores."
       />
 
-      <Card>
-        {rows.length === 0 ? (
+      {rows.length === 0 && total === 0 && !query && statusFilter === "ALL" ? (
+        <Card>
           <EmptyState
             title="Nothing saved yet"
             description="Save leads from the match list to keep them close."
+            action={<Link href="/dashboard/leads"><Button variant="outline">Explore matching leads</Button></Link>}
           />
-        ) : (
-          <LeadsExplorer leads={rows} credits={credits} query="" filter="ALL" />
-        )}
-      </Card>
+        </Card>
+      ) : (
+        <LeadsExplorer leads={rows} credits={credits} query={query} filter={statusFilter} page={currentPage} totalPages={totalPages} totalResults={total} basePath="/dashboard/saved" />
+      )}
 
-      <p className="para-text-xs text-[var(--text-muted)]">
-        {formatNumber(rows.length)} of {formatNumber(total)} saved leads shown.
-      </p>
     </>
   );
 }

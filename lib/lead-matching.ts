@@ -64,7 +64,7 @@ function withinRange(value: number | null, min: number | null, max: number | nul
 export function buildIcpWhere(icp: Icp): Prisma.CompanyWhereInput {
   const AND: Prisma.CompanyWhereInput[] = [];
 
-  AND.push({ status: { not: "ARCHIVED" } });
+  AND.push({ status: { in: ["AVAILABLE", "RESERVED"] } });
 
   if (icp.industries.length > 0) {
     AND.push({ industry: { in: icp.industries } });

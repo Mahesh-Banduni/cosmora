@@ -124,6 +124,7 @@ Use the global utilities in `app/globals.css` rather than ad-hoc values:
 ## Commands
 
 ```bash
+npm install       # also runs `prisma generate` via postinstall
 npm run dev        # start the dev server
 npm run build      # production build
 npm run typecheck  # tsc --noEmit

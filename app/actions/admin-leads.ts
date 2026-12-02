@@ -23,7 +23,7 @@ export async function createCompanyAction(
   _prev: ActionResult<{ id: string }> | null,
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
-  await admin();
+  const user = await admin();
 
   const name = parseString(formData.get("name"));
 
@@ -49,16 +49,19 @@ export async function createCompanyAction(
       },
     });
 
-    await prisma.lead.create({ data: { companyId: company.id } });
+    await prisma.lead.create({
+      data: { companyId: company.id, availability: "PREVIEW" },
+    });
 
     await audit({
-      userId: (await admin()).id,
+      userId: user.id,
       action: "company.create",
       entityType: "Company",
       entityId: company.id,
     });
 
     revalidatePath("/admin/leads");
+    revalidatePath("/dashboard/leads");
     return ok({ id: company.id }, "Company created.");
   } catch (error) {
     return fail(messageOf(error));
@@ -71,14 +74,16 @@ export async function updateCompanyAction(
 ): Promise<ActionResult<{ id: string }>> {
   const user = await admin();
   const id = parseString(formData.get("id"));
+  const name = parseString(formData.get("name"));
 
   if (!id) return fail("Company id is required.");
+  if (!name) return fail("Company name is required.");
 
   try {
     await prisma.company.update({
       where: { id },
       data: {
-        name: parseString(formData.get("name")) ?? "",
+        name,
         domain: parseString(formData.get("domain")),
         website: parseString(formData.get("website")),
         industry: parseString(formData.get("industry")),
@@ -199,12 +204,18 @@ export async function verifyCompanyAction(
   if (!id) return fail("Company id is required.");
 
   try {
+    const existing = await prisma.company.findUnique({
+      where: { id },
+      select: { qualityScore: true },
+    });
+    if (!existing) return fail("Company not found.");
+
     await prisma.company.update({
       where: { id },
       data: {
         isVerified: verified,
         lastVerifiedAt: verified ? new Date() : null,
-        qualityScore: verified ? Math.max(50, 100 - 0) : 0,
+        qualityScore: verified ? Math.max(existing.qualityScore, 50) : existing.qualityScore,
       },
     });
 
@@ -253,8 +264,35 @@ export async function createContactAction(
       },
     });
 
+    const lead = await prisma.lead.findFirst({
+      where: { companyId },
+      select: { id: true, contactId: true },
+    });
+    if (!lead) {
+      const company = await prisma.company.findUnique({
+        where: { id: companyId },
+        select: { status: true },
+      });
+      await prisma.lead.create({
+        data: {
+          companyId,
+          contactId: contact.id,
+          availability:
+            company?.status === "LOCKED" || company?.status === "ARCHIVED"
+              ? "HIDDEN"
+              : "PREVIEW",
+        },
+      });
+    } else if (!lead.contactId) {
+      await prisma.lead.update({
+        where: { id: lead.id },
+        data: { contactId: contact.id },
+      });
+    }
+
     revalidatePath("/admin/contacts");
     revalidatePath(`/admin/leads/${companyId}`);
+    revalidatePath("/dashboard/leads");
     return ok({ id: contact.id }, "Contact created.");
   } catch (error) {
     return fail(messageOf(error));
@@ -265,14 +303,25 @@ export async function deleteContactAction(
   _prev: ActionResult | null,
   formData: FormData
 ): Promise<ActionResult> {
-  await admin();
+  const user = await admin();
   const id = parseString(formData.get("id"));
 
   if (!id) return fail("Contact id is required.");
 
   try {
-    await prisma.contact.delete({ where: { id } });
+    const contact = await prisma.contact.delete({
+      where: { id },
+      select: { companyId: true },
+    });
+    await audit({
+      userId: user.id,
+      action: "contact.delete",
+      entityType: "Contact",
+      entityId: id,
+    });
     revalidatePath("/admin/contacts");
+    revalidatePath(`/admin/leads/${contact.companyId}`);
+    revalidatePath("/dashboard/leads");
     return ok(undefined, "Contact deleted.");
   } catch (error) {
     return fail(messageOf(error));
@@ -360,8 +409,9 @@ export async function importLeadsAction(
         select: { id: true },
       });
 
+      let contactId: string | null = null;
       if (row.email && row.firstName && row.lastName) {
-        await prisma.contact.upsert({
+        const contact = await prisma.contact.upsert({
           where: { email: row.email.toLowerCase() },
           create: {
             companyId: company.id,
@@ -374,10 +424,18 @@ export async function importLeadsAction(
             linkedinUrl: row.linkedinUrl,
           },
           update: {},
+          select: { id: true },
         });
+        contactId = contact.id;
       }
 
-      await prisma.lead.create({ data: { companyId: company.id } });
+      await prisma.lead.create({
+        data: {
+          companyId: company.id,
+          contactId,
+          availability: "PREVIEW",
+        },
+      });
       await prisma.importJob.update({
         where: { id: job.id },
         data: { companies: { connect: { id: company.id } } },

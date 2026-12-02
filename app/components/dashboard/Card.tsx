@@ -22,11 +22,12 @@ export function Card({
   return (
     <section
       className={`
+        dashboard-panel
         flex flex-col
         rounded-[var(--radius-lg)]
         border border-[var(--border)]
         bg-[var(--card)]
-        ${padded ? "p-5" : ""}
+        ${padded ? "p-4 sm:p-5 lg:p-6" : ""}
         ${className}
       `}
     >
@@ -35,11 +36,15 @@ export function Card({
           className={`
             flex flex-col gap-3
             sm:flex-row sm:items-start sm:justify-between
-            ${padded ? "mb-5" : "border-b border-[var(--border)] p-5"}
+            ${padded ? "mb-4 sm:mb-5" : "border-b border-[var(--border)] p-4 sm:p-5 lg:p-6"}
           `}
         >
           <div className="flex min-w-0 flex-col gap-1">
-            {title ? <h3 className="h6">{title}</h3> : null}
+            {title ? (
+              <h3 className="text-[15px] font-semibold leading-[1.3] tracking-[-0.015em] text-[var(--text-primary)]">
+                {title}
+              </h3>
+            ) : null}
             {description ? (
               <p className="text-[13px] leading-[1.45] text-[var(--text-muted)]">
                 {description}
@@ -71,11 +76,12 @@ export function StatCard({ label, value, hint, icon, trend }: StatCardProps) {
   return (
     <div
       className={`
+        dashboard-stat-panel
         flex flex-col gap-3
         rounded-[var(--radius-lg)]
         border border-[var(--border)]
         bg-[var(--card)]
-        p-4
+        p-4 sm:p-5
       `}
     >
       <div className="flex items-start justify-between gap-3">
@@ -101,7 +107,7 @@ export function StatCard({ label, value, hint, icon, trend }: StatCardProps) {
 
       <span
         data-numeric
-        className="text-[26px] font-semibold leading-none tracking-[-0.02em] text-[var(--text-primary)]"
+        className="text-[28px] font-bold leading-none tracking-[-0.03em] text-[var(--text-primary)]"
       >
         {value}
       </span>
@@ -113,12 +119,11 @@ export function StatCard({ label, value, hint, icon, trend }: StatCardProps) {
               data-numeric
               className={`
                 text-[12px] font-medium
-                ${
-                  trend.direction === "up"
-                    ? "text-[var(--success)]"
-                    : trend.direction === "down"
-                      ? "text-[var(--destructive)]"
-                      : "text-[var(--text-muted)]"
+                ${trend.direction === "up"
+                  ? "text-[var(--success)]"
+                  : trend.direction === "down"
+                    ? "text-[var(--destructive)]"
+                    : "text-[var(--text-muted)]"
                 }
               `}
             >
@@ -195,20 +200,30 @@ const toneStyles: Record<StatusTone, string> = {
 export function Badge({
   children,
   tone = "neutral",
+  dot = false,
   className = "",
 }: {
   children: ReactNode;
   tone?: StatusTone;
+  dot?: boolean;
   className?: string;
 }) {
+  const dotColor: Record<StatusTone, string> = {
+    neutral: "bg-[var(--text-muted)]",
+    success: "bg-[var(--success)]",
+    warning: "bg-[var(--warning)]",
+    danger: "bg-[var(--destructive)]",
+    brand: "bg-[var(--secondary)]",
+  };
+
   return (
     <span
       className={`
-        inline-flex items-center gap-1
+        inline-flex items-center gap-1.5
         whitespace-nowrap
         rounded-full
         border
-        px-2 py-0.5
+        px-2.5 py-0.5
         text-[11px]
         font-medium
         leading-[1.4]
@@ -216,6 +231,12 @@ export function Badge({
         ${className}
       `}
     >
+      {dot ? (
+        <span
+          aria-hidden
+          className={`size-1.5 shrink-0 rounded-full ${dotColor[tone]}`}
+        />
+      ) : null}
       {children}
     </span>
   );

@@ -1,16 +1,8 @@
-import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { PageHeader } from "@/app/components/dashboard/PageHeader";
-import { Card, StatCard, EmptyState, Badge } from "@/app/components/dashboard/Card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/app/components/ui/store/Table";
+import { Card, StatCard, EmptyState } from "@/app/components/dashboard/Card";
+import { CampaignPerformanceTable, type CampaignPerformanceRow } from "@/app/components/dashboard/CampaignPerformanceTable";
 import { Send, MailCheck, MailX, Eye, MousePointerClick, Reply, UserMinus } from "lucide-react";
 import { formatNumber, formatPercent } from "@/lib/utils";
 
@@ -56,6 +48,20 @@ export default async function AnalyticsPage() {
     (counts.OPENED ?? 0) + (counts.CLICKED ?? 0) + (counts.REPLIED ?? 0);
   const clicked = (counts.CLICKED ?? 0) + (counts.REPLIED ?? 0);
 
+  const campaignRows: CampaignPerformanceRow[] = campaigns.map((campaign) => {
+    const statuses = campaign.emails.map((email) => email.status);
+    const campaignSent = statuses.filter((status) => ["SENT", "DELIVERED", "OPENED", "CLICKED", "REPLIED"].includes(status)).length;
+    return {
+      id: campaign.id,
+      name: campaign.name,
+      status: campaign.status,
+      sent: campaignSent,
+      delivered: statuses.filter((status) => ["DELIVERED", "OPENED", "CLICKED", "REPLIED"].includes(status)).length,
+      opened: statuses.filter((status) => ["OPENED", "CLICKED", "REPLIED"].includes(status)).length,
+      clicked: statuses.filter((status) => ["CLICKED", "REPLIED"].includes(status)).length,
+    };
+  });
+
   const metrics = [
     { label: "Sent", value: sent, icon: <Send size={16} />, rate: undefined },
     { label: "Delivered", value: delivered, icon: <MailCheck size={16} />, rate: sent },
@@ -75,115 +81,70 @@ export default async function AnalyticsPage() {
     <>
       <PageHeader
         title="Analytics"
-        description="Delivery and engagement across every campaign you have sent."
+        description="Delivery funnel, engagement rates, and deliverability health across every campaign."
       />
 
-      <div className="grid gap-scale-md-5 sm:grid-cols-2 xl:grid-cols-4">
-        {metrics.slice(0, 4).map((metric) => (
-          <StatCard
-            key={metric.label}
-            label={metric.label}
-            value={formatNumber(metric.value)}
-            hint={
-              metric.rate !== undefined
-                ? `${formatPercent(metric.rate, sent)} of sent`
-                : "Total attempted"
-            }
-            icon={metric.icon}
-          />
-        ))}
-      </div>
+      <section className="flex flex-col gap-3">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+            Outreach funnel
+          </h2>
+          <span className="text-[12px] text-[var(--text-muted)]">
+            Conversion from sent volume
+          </span>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-4">
+          {metrics.slice(0, 4).map((metric) => (
+            <StatCard
+              key={metric.label}
+              label={metric.label}
+              value={formatNumber(metric.value)}
+              hint={
+                metric.rate !== undefined
+                  ? `${formatPercent(metric.value, metric.rate)} of sent`
+                  : "Total attempted"
+              }
+              icon={metric.icon}
+            />
+          ))}
+        </div>
+      </section>
 
-      <div className="grid gap-scale-md-5 sm:grid-cols-3">
-        {metrics.slice(4).map((metric) => (
-          <StatCard
-            key={metric.label}
-            label={metric.label}
-            value={formatNumber(metric.value)}
-            hint={`${formatPercent(metric.rate ?? 0, sent)} of sent`}
-            icon={metric.icon}
-          />
-        ))}
-      </div>
+      <section className="flex flex-col gap-3">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-[var(--text-muted)]">
+            Responses & deliverability health
+          </h2>
+          <span className="text-[12px] text-[var(--text-muted)]">
+            {formatNumber(replies)} total reply events
+          </span>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-3 sm:gap-5">
+          {metrics.slice(4).map((metric) => (
+            <StatCard
+              key={metric.label}
+              label={metric.label}
+              value={formatNumber(metric.value)}
+              hint={`${formatPercent(metric.value, metric.rate ?? 0)} of sent`}
+              icon={metric.icon}
+            />
+          ))}
+        </div>
+      </section>
 
       <Card
         title="Campaign performance"
-        description="Delivery rates for your most recent campaigns."
-        padded={true}
+        description="Per-campaign delivery and engagement breakdown for your 20 most recent campaigns."
       >
         {campaigns.length === 0 ? (
-          <div className="p-scale-md-6">
-            <EmptyState
-              title="No campaign data"
-              description="Send a campaign to start collecting delivery and engagement data."
-            />
-          </div>
+          <EmptyState
+            title="No campaign data"
+            description="Send a campaign to start collecting delivery and engagement data."
+          />
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Campaign</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Sent</TableHead>
-                <TableHead>Delivered</TableHead>
-                <TableHead>Opened</TableHead>
-                <TableHead>Clicked</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {campaigns.map((campaign) => {
-                const rows = campaign.emails;
-                const cSent = rows.filter((email) =>
-                  ["SENT", "DELIVERED", "OPENED", "CLICKED", "REPLIED"].includes(email.status)
-                ).length;
-                const cDelivered = rows.filter((email) =>
-                  ["DELIVERED", "OPENED", "CLICKED", "REPLIED"].includes(email.status)
-                ).length;
-                const cOpened = rows.filter((email) =>
-                  ["OPENED", "CLICKED", "REPLIED"].includes(email.status)
-                ).length;
-                const cClicked = rows.filter((email) =>
-                  ["CLICKED", "REPLIED"].includes(email.status)
-                ).length;
-
-                return (
-                  <TableRow key={campaign.id}>
-                    <TableCell>
-                      <Link
-                        href={`/dashboard/campaigns/${campaign.id}`}
-                        className="font-medium text-[var(--text-primary)] underline-offset-2 hover:underline"
-                      >
-                        {campaign.name}
-                      </Link>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        tone={campaign.status === "COMPLETED" ? "success" : "neutral"}
-                      >
-                        {campaign.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-sm">{cSent}</TableCell>
-                    <TableCell className="text-sm">
-                      {cSent > 0 ? formatPercent(cDelivered, cSent) : "—"}
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {cSent > 0 ? formatPercent(cOpened, cSent) : "—"}
-                    </TableCell>
-                    <TableCell className="text-sm">
-                      {cSent > 0 ? formatPercent(cClicked, cSent) : "—"}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+          <CampaignPerformanceTable campaigns={campaignRows} />
         )}
       </Card>
-
-      <p className="para-text-xs text-[var(--text-muted)]">
-        {replies} reply events recorded across all campaigns.
-      </p>
     </>
   );
 }

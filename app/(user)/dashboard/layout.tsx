@@ -10,7 +10,7 @@ export default async function UserLayout({ children }: { children: ReactNode }) 
 
   const latest = await prisma.creditTransaction.findFirst({
     where: { userId: user.id },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: { balanceAfter: true },
   });
 

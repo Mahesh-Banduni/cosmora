@@ -1,6 +1,9 @@
+import { Users, Shield, Coins, Building2 } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/auth";
 import { PageHeader } from "@/app/components/dashboard/PageHeader";
+import { StatCard } from "@/app/components/dashboard/Card";
+import { formatNumber } from "@/lib/utils";
 import {
   CreateUserForm,
   UsersTable,
@@ -18,7 +21,7 @@ export default async function AdminUsersPage() {
       include: {
         organization: { select: { id: true, name: true } },
         creditLedger: {
-          orderBy: { createdAt: "desc" },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: 1,
           select: { balanceAfter: true },
         },
@@ -48,13 +51,44 @@ export default async function AdminUsersPage() {
     name: org.name,
   }));
 
+  const activeCount = rows.filter((row) => row.status === "ACTIVE").length;
+  const adminCount = rows.filter((row) => row.role === "ADMIN").length;
+  const totalCredits = rows.reduce((sum, row) => sum + row.credits, 0);
+
   return (
     <>
       <PageHeader
-        title="Users and organizations"
-        description="Create accounts, assign roles, allocate credits and suspend access."
+        title="Users & organizations"
+        description="Provision team accounts, assign roles, allocate unlock credits, and manage workspace access."
         actions={<CreateUserForm organizations={orgs} />}
       />
+
+      <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 xl:grid-cols-4">
+        <StatCard
+          label="Total users"
+          value={formatNumber(rows.length)}
+          hint={`${formatNumber(activeCount)} active`}
+          icon={<Users size={16} />}
+        />
+        <StatCard
+          label="Organizations"
+          value={formatNumber(orgs.length)}
+          hint="Tenant workspaces"
+          icon={<Building2 size={16} />}
+        />
+        <StatCard
+          label="Administrators"
+          value={formatNumber(adminCount)}
+          hint="Console access"
+          icon={<Shield size={16} />}
+        />
+        <StatCard
+          label="Allocated credits"
+          value={formatNumber(totalCredits)}
+          hint="Current user balances"
+          icon={<Coins size={16} />}
+        />
+      </div>
 
       <UsersTable users={rows} organizations={orgs} currentUserId={admin.id} />
     </>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Sparkles, Monitor, Smartphone, Code2, Plus, Trash2, GripVertical } from "lucide-react";
+import { Monitor, Smartphone, Plus, Trash2, ArrowUp, ArrowDown } from "lucide-react";
 import { Card, Badge } from "@/app/components/dashboard/Card";
 import Button from "@/app/components/ui/store/Button";
 import Input from "@/app/components/ui/store/Input";
@@ -150,6 +150,8 @@ export function VisualEmailBuilder({
   blocks: EmailBlock[];
   onChange: (blocks: EmailBlock[]) => void;
 }) {
+  const [blockToAdd, setBlockToAdd] = useState<BlockType>("text");
+
   function update(id: string, patch: Partial<EmailBlock>) {
     onChange(blocks.map((block) => (block.id === id ? { ...block, ...patch } : block)));
   }
@@ -168,185 +170,137 @@ export function VisualEmailBuilder({
     onChange(next);
   }
 
+  function addBlock() {
+    onChange([...blocks, { id: uid(), type: blockToAdd, content: "", align: "left" }]);
+  }
+
   return (
-    <div className="grid gap-scale-md-5 lg:grid-cols-[320px_1fr]">
-      <div className="flex flex-col gap-scale-sm-4">
-        <div className="flex flex-col gap-scale-sm-2">
-          <p className="para-text-xs uppercase tracking-wider text-[var(--text-muted)]">
-            Add a block
-          </p>
-          <div className="grid grid-cols-2 gap-scale-sm-2">
-            {BLOCK_LIBRARY.map((item) => (
-              <Button
-                key={item.type}
-                type="button"
-                variant="outline"
-                onClick={() =>
-                  onChange([
-                    ...blocks,
-                    { id: uid(), type: item.type, content: "", align: "left" },
-                  ])
-                }
-                className="justify-start"
-              >
-                <Plus size={14} aria-hidden />
-                {item.label}
-              </Button>
-            ))}
+    <div className="flex min-w-0 flex-col gap-4 sm:gap-5">
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)] p-3 sm:p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="add-email-block">Add content</Label>
+            <p className="text-xs leading-5 text-[var(--text-muted)]">Choose a block, then add it to your email.</p>
+          </div>
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 sm:w-[min(100%,360px)]">
+            <select
+              id="add-email-block"
+              value={blockToAdd}
+              onChange={(event) => setBlockToAdd(event.target.value as BlockType)}
+              className="h-10 min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)]"
+            >
+              {BLOCK_LIBRARY.map((item) => <option key={item.type} value={item.type}>{item.label}</option>)}
+            </select>
+            <Button type="button" onClick={addBlock} icon={<Plus size={15} aria-hidden />}>Add block</Button>
           </div>
         </div>
+      </div>
 
-        <div className="flex flex-col gap-scale-sm-2">
-          <p className="para-text-xs uppercase tracking-wider text-[var(--text-muted)]">
-            Personalization
-          </p>
-          <ul className="flex flex-wrap gap-scale-sm-1.5">
-            {MERGE_TOKENS.map((merge) => (
-              <li key={merge.token}>
-                <Badge
-                  tone="neutral"
-                  className="cursor-default"
-                >
-                  {merge.token}
-                </Badge>
+      <details className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+        <summary className="cursor-pointer text-sm font-medium text-[var(--text-primary)]">
+          Personalization tokens <span className="ml-1 text-xs font-normal text-[var(--text-muted)]">Optional</span>
+        </summary>
+        <div className="mt-3 flex flex-col gap-2">
+          <ul className="flex flex-wrap gap-2">
+            {MERGE_TOKENS.map((merge) => <li key={merge.token}><Badge tone="neutral" className="cursor-default">{merge.token}</Badge></li>)}
+          </ul>
+          <p className="text-xs leading-5 text-[var(--text-muted)]">Add these tokens to a block. They are replaced for each recipient when the campaign is sent.</p>
+        </div>
+      </details>
+
+      <section className="flex min-w-0 flex-col gap-3" aria-labelledby="email-content-heading">
+        <div className="flex items-center justify-between gap-3">
+          <h4 id="email-content-heading" className="text-sm font-semibold text-[var(--text-primary)]">Email content</h4>
+          <span className="text-xs text-[var(--text-muted)]">{blocks.length} {blocks.length === 1 ? "block" : "blocks"}</span>
+        </div>
+        {blocks.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[var(--border)] px-5 py-10 text-center">
+            <p className="text-sm font-medium text-[var(--text-primary)]">Your email is empty</p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">Choose a content type above to add your first block.</p>
+          </div>
+        ) : (
+          <ol className="flex min-w-0 flex-col gap-3">
+            {blocks.map((block, index) => (
+              <li
+                key={block.id}
+                className="dashboard-subpanel flex min-w-0 flex-col gap-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[var(--muted)] text-xs font-semibold text-[var(--text-secondary)]">{index + 1}</span>
+                    <span className="text-sm font-semibold capitalize text-[var(--text-primary)]">
+                      {BLOCK_LIBRARY.find((item) => item.type === block.type)?.label ?? block.type}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Button type="button" variant="ghost" className="size-8 p-0" onClick={() => move(block.id, -1)} disabled={index === 0} aria-label={`Move block ${index + 1} up`} title="Move up">
+                      <ArrowUp size={15} aria-hidden />
+                    </Button>
+                    <Button type="button" variant="ghost" className="size-8 p-0" onClick={() => move(block.id, 1)} disabled={index === blocks.length - 1} aria-label={`Move block ${index + 1} down`} title="Move down">
+                      <ArrowDown size={15} aria-hidden />
+                    </Button>
+                    <Button type="button" variant="ghost" className="size-8 p-0 text-[var(--destructive)] hover:text-[var(--destructive)]" onClick={() => remove(block.id)} aria-label={`Remove ${block.type} block`} title="Remove block">
+                      <Trash2 size={14} aria-hidden />
+                    </Button>
+                  </div>
+                </div>
+
+                {block.type === "divider" || block.type === "spacer" ? (
+                  <p className="text-xs leading-5 text-[var(--text-muted)]">
+                    {block.type === "divider" ? "A subtle divider will separate the content around it." : "Adds vertical spacing between content blocks."}
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor={`content-${block.id}`}>
+                      {block.type === "image" ? "Image URL" : block.type === "button" ? "Button label" : "Content"}
+                    </Label>
+                    {block.type === "columns" ? (
+                      <p className="text-xs leading-5 text-[var(--text-muted)]">Two-column layout using {"{{company}}"} and {"{{industry}}"}.</p>
+                    ) : block.type === "image" ? (
+                      <Input id={`content-${block.id}`} value={block.content} onChange={(event) => update(block.id, { content: event.target.value })} placeholder="https://example.com/image.png" />
+                    ) : (
+                      <textarea
+                        id={`content-${block.id}`}
+                        value={block.content}
+                        onChange={(event) => update(block.id, { content: event.target.value })}
+                        rows={block.type === "text" ? 5 : 2}
+                        placeholder="Write your content..."
+                        className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand)] focus:outline-none"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {block.type === "button" ? (
+                  <div className="flex flex-col gap-2">
+                    <Label htmlFor={`url-${block.id}`}>Destination URL</Label>
+                    <Input id={`url-${block.id}`} value={block.url ?? ""} onChange={(event) => update(block.id, { url: event.target.value })} placeholder="https://cal.example.com/30min" />
+                  </div>
+                ) : null}
+
+                {block.type !== "image" && block.type !== "divider" && block.type !== "spacer" ? (
+                  <div className="flex flex-col gap-2 sm:max-w-[220px]">
+                    <Label htmlFor={`align-${block.id}`}>Alignment</Label>
+                    <Select value={block.align ?? "left"} onValueChange={(align: string) => update(block.id, { align: align as EmailBlock["align"] })}>
+                      <SelectTrigger id={`align-${block.id}`} className="h-10 w-full rounded-lg px-3 text-sm">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="left">Left</SelectItem>
+                        <SelectItem value="center">Center</SelectItem>
+                        <SelectItem value="right">Right</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
               </li>
             ))}
-          </ul>
-          <p className="para-text-xxs text-[var(--text-muted)]">
-            Insert these tokens into any block. They are replaced per recipient
-            at send time.
-          </p>
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-scale-sm-3">
-        {blocks.length === 0 ? (
-          <p className="para-text-sm text-[var(--text-muted)]">
-            No blocks yet. Add one from the library.
-          </p>
-        ) : (
-          blocks.map((block, index) => (
-            <div
-              key={block.id}
-              className="flex flex-col gap-scale-sm-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-scale-sm-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-scale-sm-3">
-                <span className="flex items-center gap-scale-sm-2 para-text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                  <GripVertical size={13} aria-hidden />
-                  {block.type}
-                </span>
-
-                <div className="flex items-center gap-scale-sm-1">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="h-8 px-2"
-                    onClick={() => move(block.id, -1)}
-                    disabled={index === 0}
-                    aria-label="Move block up"
-                  >
-                    ↑
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="h-8 px-2"
-                    onClick={() => move(block.id, 1)}
-                    disabled={index === blocks.length - 1}
-                    aria-label="Move block down"
-                  >
-                    ↓
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="h-8 px-2"
-                    onClick={() => remove(block.id)}
-                    aria-label={`Remove ${block.type} block`}
-                  >
-                    <Trash2 size={14} aria-hidden />
-                  </Button>
-                </div>
-              </div>
-
-              {block.type === "divider" || block.type === "spacer" ? null : (
-                <div className="flex flex-col gap-scale-sm-2">
-                  {block.type === "image" ? (
-                    <Label htmlFor={`content-${block.id}`}>Image URL</Label>
-                  ) : block.type === "button" ? (
-                    <Label htmlFor={`content-${block.id}`}>Button label</Label>
-                  ) : (
-                    <Label htmlFor={`content-${block.id}`}>Content</Label>
-                  )}
-
-                  {block.type === "columns" ? (
-                    <p className="para-text-xs text-[var(--text-muted)]">
-                      Two-column layout using {"{{company}}"} and {"{{industry}}"}.
-                    </p>
-                  ) : block.type === "image" ? (
-                    <Input
-                      id={`content-${block.id}`}
-                      value={block.content}
-                      onChange={(event) => update(block.id, { content: event.target.value })}
-                      placeholder="https://example.com/logo.png"
-                    />
-                  ) : (
-                    <textarea
-                      id={`content-${block.id}`}
-                      value={block.content}
-                      onChange={(event) => update(block.id, { content: event.target.value })}
-                      rows={block.type === "text" ? 5 : 2}
-                      placeholder="Write your content…"
-                      className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-3 text-sm leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--brand)] focus:outline-none"
-                    />
-                  )}
-                </div>
-              )}
-
-              {block.type === "button" ? (
-                <div className="flex flex-col gap-scale-sm-2">
-                  <Label htmlFor={`url-${block.id}`}>Destination URL</Label>
-                  <Input
-                    id={`url-${block.id}`}
-                    value={block.url ?? ""}
-                    onChange={(event) => update(block.id, { url: event.target.value })}
-                    placeholder="https://cal.example.com/30min"
-                  />
-                </div>
-              ) : null}
-
-              {block.type !== "image" && block.type !== "divider" && block.type !== "spacer" ? (
-                <div className="flex flex-col gap-scale-sm-2">
-                  <Label htmlFor={`align-${block.id}`}>Alignment</Label>
-                                    <Select
-                                      value={block.align ?? "left"}
-                                      onValueChange={(align: string) =>
-                                        update(block.id, { align: align as EmailBlock["align"] })
-                                      }
-                                    >
-                                      <SelectTrigger
-                                        id={`align-${block.id}`}
-                                        className="h-10 w-40 rounded-lg px-3 text-sm"
-                                      >
-                                        <SelectValue />
-                                      </SelectTrigger>
-
-                                      <SelectContent>
-                                        <SelectItem value="left">Left</SelectItem>
-                                        <SelectItem value="center">Center</SelectItem>
-                                        <SelectItem value="right">Right</SelectItem>
-                                      </SelectContent>
-                                    </Select>
-                </div>
-              ) : null}
-            </div>
-          ))
+          </ol>
         )}
-      </div>
+      </section>
     </div>
   );
 }
-
 /* ==========================================================================
    Preview
    ========================================================================== */
@@ -366,12 +320,14 @@ export function EmailPreview({
     <Card
       title="Preview"
       description="Rendered with merge tokens in place."
+      className="min-w-0 xl:sticky xl:top-6"
       actions={
-        <div className="flex items-center gap-scale-sm-2">
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Preview size">
           <Button
             type="button"
             variant={mode === "desktop" ? "primary" : "outline"}
             onClick={() => setMode("desktop")}
+            aria-pressed={mode === "desktop"}
             icon={<Monitor size={15} aria-hidden />}
           >
             Desktop
@@ -380,6 +336,7 @@ export function EmailPreview({
             type="button"
             variant={mode === "mobile" ? "primary" : "outline"}
             onClick={() => setMode("mobile")}
+            aria-pressed={mode === "mobile"}
             icon={<Smartphone size={15} aria-hidden />}
           >
             Mobile
@@ -388,12 +345,12 @@ export function EmailPreview({
       }
     >
       <div className="flex flex-col gap-scale-sm-4">
-        <div className="flex flex-col gap-scale-sm-3 rounded-xl border border-[var(--border)] bg-[var(--muted)] p-scale-sm-4">
+        <div className="dashboard-subpanel flex flex-col gap-scale-sm-3 rounded-xl border border-[var(--border)] bg-[var(--muted)] p-4 sm:p-5">
           <div className="flex flex-col gap-scale-sm-1">
             <span className="para-text-xxs uppercase tracking-wider text-[var(--text-muted)]">
               Subject
             </span>
-            <span className="para-text-sm font-medium text-[var(--text-primary)]">
+            <span className="break-words text-sm font-medium text-[var(--text-primary)]">
               {subject || "No subject set"}
             </span>
           </div>
@@ -402,7 +359,7 @@ export function EmailPreview({
               <span className="para-text-xxs uppercase tracking-wider text-[var(--text-muted)]">
                 Preview text
               </span>
-              <span className="para-text-xs text-[var(--text-secondary)]">
+              <span className="break-words text-xs leading-5 text-[var(--text-secondary)]">
                 {previewText}
               </span>
             </div>
@@ -410,13 +367,13 @@ export function EmailPreview({
         </div>
 
         <div
-          className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--muted)]"
-          style={{ height: "520px" }}
+          className="dashboard-subpanel flex min-w-0 justify-center overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--muted)] p-2 sm:p-3"
+          style={{ height: "clamp(360px, 58vh, 640px)" }}
         >
           <iframe
             title="Email preview"
             srcDoc={html}
-            className="h-full w-full border-0 bg-white"
+            className="h-full max-w-full border-0 bg-white shadow-sm"
             style={{ width: mode === "desktop" ? "100%" : "390px", maxWidth: "100%" }}
           />
         </div>
@@ -425,4 +382,4 @@ export function EmailPreview({
   );
 }
 
-export { starterBlocks, Code2, Sparkles };
+export { starterBlocks };

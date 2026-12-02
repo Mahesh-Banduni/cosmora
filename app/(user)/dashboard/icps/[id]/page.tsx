@@ -5,6 +5,8 @@ import { requireUser } from "@/lib/auth";
 import { PageHeader } from "@/app/components/dashboard/PageHeader";
 import { Card, Badge } from "@/app/components/dashboard/Card";
 import { IcpRunPanel } from "@/app/components/dashboard/IcpRunPanel";
+import { ArrowUpRight } from "lucide-react";
+import Button from "@/app/components/ui/store/Button";
 import { formatDateTime, formatNumber } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -60,11 +62,10 @@ export default async function IcpDetailPage({
           { label: icp.name },
         ]}
         actions={
-          <Link
-            href="/dashboard/leads"
-            className="para-text-sm underline-offset-2 hover:underline"
-          >
-            View matched leads
+          <Link href="/dashboard/leads">
+            <Button variant="outline" size="sm" icon={<ArrowUpRight size={15} />}>
+              View matched leads
+            </Button>
           </Link>
         }
       />
@@ -121,7 +122,7 @@ export default async function IcpDetailPage({
                   {numeric.map((item) => (
                     <div
                       key={item.label}
-                      className="flex flex-col gap-scale-sm-1 rounded-lg bg-[var(--muted)] px-scale-sm-3 py-scale-sm-2"
+                      className="dashboard-subpanel flex flex-col gap-scale-sm-1 rounded-lg border border-[var(--border)] bg-[var(--muted)] px-3 py-2.5"
                     >
                       <dt className="para-text-xxs uppercase tracking-wider text-[var(--text-muted)]">
                         {item.label}

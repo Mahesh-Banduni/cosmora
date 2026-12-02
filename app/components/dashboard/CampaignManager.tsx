@@ -25,6 +25,7 @@ import {
   TableRow,
 } from "@/app/components/ui/store/Table";
 import Button from "@/app/components/ui/store/Button";
+import Pagination from "@/app/components/ui/store/Pagination";
 import { Badge, EmptyState } from "@/app/components/dashboard/Card";
 import {
   updateCampaignStatusAction,
@@ -44,6 +45,67 @@ export type CampaignRow = {
   sentCount: number;
 };
 
+export type CampaignEmailRow = {
+  id: string;
+  emailAddress: string;
+  status: string;
+  sentAt: Date | null;
+  openedAt: Date | null;
+  clickedAt: Date | null;
+  lastError: string | null;
+};
+
+export function CampaignEmailLog({ emails, campaignId, query: initialQuery, statusFilter, page, totalPages, totalResults }: {
+  emails: CampaignEmailRow[];
+  campaignId: string;
+  query: string;
+  statusFilter: string;
+  page: number;
+  totalPages: number;
+  totalResults: number;
+}) {
+  const router = useRouter();
+  const [query, setQuery] = useState(initialQuery);
+  const [status, setStatus] = useState(statusFilter);
+  const tones: Record<string, "success" | "warning" | "danger" | "neutral"> = {
+    DELIVERED: "success", OPENED: "success", CLICKED: "success", REPLIED: "success",
+    BOUNCED: "danger", FAILED: "danger", UNSUBSCRIBED: "warning", SENDING: "warning",
+  };
+  const apply = (nextPage = 1, nextStatus = status) => {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("q", query.trim());
+    if (nextStatus) params.set("status", nextStatus);
+    if (nextPage > 1) params.set("page", String(nextPage));
+    router.push(`/dashboard/campaigns/${campaignId}?${params.toString()}`);
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <form onSubmit={(event) => { event.preventDefault(); apply(1); }} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px_auto]">
+        <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search recipient or error" aria-label="Search campaign email log" className="h-10 min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm" />
+        <select value={status} onChange={(event) => { const nextStatus = event.target.value; setStatus(nextStatus); apply(1, nextStatus); }} aria-label="Filter email log by status" className="h-10 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm">
+          <option value="">All statuses</option>{["QUEUED", "SENDING", "SENT", "DELIVERED", "OPENED", "CLICKED", "REPLIED", "BOUNCED", "FAILED", "UNSUBSCRIBED"].map((value) => <option key={value} value={value}>{value}</option>)}
+        </select>
+        <Button type="submit" variant="outline">Apply</Button>
+      </form>
+      {emails.length === 0 ? <p className="py-8 text-center text-sm text-[var(--text-muted)]">No messages match these filters.</p> : (
+        <Table>
+          <TableHeader><TableRow><TableHead>Recipient</TableHead><TableHead>Status</TableHead><TableHead>Sent</TableHead><TableHead>Opened</TableHead><TableHead>Clicked</TableHead><TableHead>Error</TableHead></TableRow></TableHeader>
+          <TableBody>{emails.map((email) => <TableRow key={email.id}>
+            <TableCell className="text-sm text-[var(--text-primary)]">{email.emailAddress}</TableCell>
+            <TableCell><Badge tone={tones[email.status] ?? "neutral"}>{email.status}</Badge></TableCell>
+            <TableCell className="whitespace-nowrap text-sm">{email.sentAt?.toLocaleString() ?? "—"}</TableCell>
+            <TableCell className="whitespace-nowrap text-sm">{email.openedAt?.toLocaleString() ?? "—"}</TableCell>
+            <TableCell className="whitespace-nowrap text-sm">{email.clickedAt?.toLocaleString() ?? "—"}</TableCell>
+            <TableCell className="max-w-[220px] truncate text-sm">{email.lastError ?? "—"}</TableCell>
+          </TableRow>)}</TableBody>
+        </Table>
+      )}
+      <Pagination currentPage={page} totalPages={totalPages} totalResults={totalResults} onPageChange={apply} />
+    </div>
+  );
+}
+
 const statusTone: Record<string, "success" | "warning" | "danger" | "neutral"> = {
   COMPLETED: "success",
   SENDING: "warning",
@@ -55,6 +117,18 @@ const statusTone: Record<string, "success" | "warning" | "danger" | "neutral"> =
 
 export function CampaignList({ campaigns }: { campaigns: CampaignRow[] }) {
   const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
+
+  const filtered = campaigns.filter((campaign) => {
+    const needle = query.trim().toLocaleLowerCase();
+    return (!needle || `${campaign.name} ${campaign.subject ?? ""}`.toLocaleLowerCase().includes(needle)) &&
+      (status === "ALL" || campaign.status === status);
+  });
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   if (campaigns.length === 0) {
     return (
@@ -74,7 +148,31 @@ export function CampaignList({ campaigns }: { campaigns: CampaignRow[] }) {
   }
 
   return (
-    <Table>
+    <div className="flex min-w-0 flex-col gap-4">
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => { setQuery(event.target.value); setPage(1); }}
+          placeholder="Search campaign name or subject"
+          aria-label="Search campaigns"
+          className="h-10 min-w-0 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+        />
+        <select
+          value={status}
+          onChange={(event) => { setStatus(event.target.value); setPage(1); }}
+          aria-label="Filter campaigns by status"
+          className="h-10 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)]"
+        >
+          <option value="ALL">All statuses</option>
+          {[...new Set(campaigns.map((campaign) => campaign.status))].sort().map((item) =>
+            <option key={item} value={item}>{item.replaceAll("_", " ")}</option>
+          )}
+        </select>
+      </div>
+      {pageRows.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-[var(--border)] px-4 py-8 text-center text-sm text-[var(--text-muted)]">No campaigns match these filters.</p>
+      ) : <Table>
       <TableHeader>
         <TableRow>
           <TableHead>Campaign</TableHead>
@@ -87,11 +185,13 @@ export function CampaignList({ campaigns }: { campaigns: CampaignRow[] }) {
       </TableHeader>
 
       <TableBody>
-        {campaigns.map((campaign) => (
+        {pageRows.map((campaign) => (
           <CampaignRowItem key={campaign.id} campaign={campaign} onDone={() => router.refresh()} />
         ))}
       </TableBody>
-    </Table>
+      </Table>}
+      <Pagination currentPage={page} totalPages={totalPages} totalResults={filtered.length} onPageChange={setPage} />
+    </div>
   );
 }
 

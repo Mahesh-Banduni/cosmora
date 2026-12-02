@@ -19,9 +19,9 @@ function DetailRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-scale-sm-1 border-b border-[var(--border)] py-scale-sm-3 last:border-b-0">
-      <dt className="para-text-xxs text-[var(--text-muted)]">{label}</dt>
-      <dd className="para-text-sm text-[var(--text-primary)]">{children}</dd>
+    <div className="flex min-w-0 flex-col gap-1.5 border-b border-[var(--border)] py-3 last:border-b-0">
+      <dt className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--text-muted)]">{label}</dt>
+      <dd className="[overflow-wrap:anywhere] text-sm leading-5 text-[var(--text-primary)]">{children}</dd>
     </div>
   );
 }
@@ -76,7 +76,7 @@ export default async function AdminLeadDetailPage({
   );
 
   return (
-    <div className="flex flex-col gap-scale-lg-8">
+    <div className="flex min-w-0 flex-col gap-6 sm:gap-8">
       <PageHeader
         breadcrumb={[
           { label: "Lead database", href: "/admin/leads" },
@@ -85,7 +85,7 @@ export default async function AdminLeadDetailPage({
         title={company.name}
         description={description || "Company in the lead database."}
         actions={
-          <div className="flex items-center gap-scale-sm-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             {company.isVerified ? (
               <Badge tone="success">
                 <ShieldCheck className="size-3" />
@@ -108,9 +108,32 @@ export default async function AdminLeadDetailPage({
         }
       />
 
-      <div className="grid gap-scale-md-6 lg:grid-cols-3">
-        <Card title="Company details" className="lg:col-span-1">
-          <dl className="flex flex-col">
+      <div className="grid min-w-0 items-start gap-5 xl:grid-cols-12 xl:gap-6">
+        <div className="min-w-0 xl:col-span-8">
+          <CompanyEditForm
+            company={{
+              id: company.id,
+              name: company.name,
+              domain: company.domain,
+              industry: company.industry,
+              website: company.website,
+              employeeCount: company.employeeCount,
+              country: company.country,
+              state: company.state,
+              city: company.city,
+              revenueMin,
+              revenueMax,
+              technologies: company.technologies.length ? company.technologies.join(", ") : null,
+              keywords: company.keywords.length ? company.keywords.join(", ") : null,
+              description: company.description,
+              isVerified: company.isVerified,
+            }}
+          />
+        </div>
+
+        <aside className="flex min-w-0 flex-col gap-5 xl:col-span-4 xl:gap-6">
+        <Card title="Company details" description="At a glance">
+          <dl className="grid grid-cols-1 gap-x-5 sm:grid-cols-2 xl:grid-cols-1">
             <DetailRow label="Domain">{company.domain || "—"}</DetailRow>
             <DetailRow label="Website">
               {company.website ? (
@@ -142,33 +165,7 @@ export default async function AdminLeadDetailPage({
           </dl>
         </Card>
 
-        <div className="lg:col-span-2">
-          <CompanyEditForm
-            company={{
-              id: company.id,
-              name: company.name,
-              domain: company.domain,
-              industry: company.industry,
-              website: company.website,
-              employeeCount: company.employeeCount,
-              country: company.country,
-              state: company.state,
-              city: company.city,
-              revenueMin,
-              revenueMax,
-              technologies: company.technologies.length
-                ? company.technologies.join(", ")
-                : null,
-              keywords: company.keywords.length
-                ? company.keywords.join(", ")
-                : null,
-              description: company.description,
-              isVerified: company.isVerified,
-            }}
-          />
-        </div>
-
-        <Card title="Categories">
+        <Card title="Categories" description="Classify this company">
           <CategoryAssignmentForm
             companyId={company.id}
             categories={allCategories.map((category) => ({
@@ -179,8 +176,13 @@ export default async function AdminLeadDetailPage({
             selectedCategoryIds={selectedCategoryIds}
           />
         </Card>
+        </aside>
 
-        <Card title="Contacts" padded={true} className="lg:col-span-3">
+        <Card
+          title="Contacts"
+          description={`${formatNumber(company.contacts.length)} decision maker${company.contacts.length === 1 ? "" : "s"} associated with this company.`}
+          className="xl:col-span-12"
+        >
           {company.contacts.length === 0 ? (
             <EmptyState
               title="No contacts yet"
@@ -191,7 +193,7 @@ export default async function AdminLeadDetailPage({
               {company.contacts.map((contact) => (
                 <li
                   key={contact.id}
-                  className="flex flex-wrap items-center justify-between gap-scale-sm-3 px-scale-md-4 py-scale-md-3"
+                  className="grid min-w-0 gap-2 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(180px,auto)] sm:items-center sm:gap-4"
                 >
                   <div className="flex flex-col">
                     <span className="para-text-sm font-medium text-[var(--text-primary)]">
@@ -205,9 +207,11 @@ export default async function AdminLeadDetailPage({
                       </span>
                     ) : null}
                   </div>
-                  <span className="para-text-xs text-[var(--text-secondary)]">
-                    {contact.email || "—"}
-                  </span>
+                  {contact.email ? (
+                    <a href={`mailto:${contact.email}`} className="break-all para-text-xs text-[var(--text-secondary)] underline-offset-2 hover:underline">
+                      {contact.email}
+                    </a>
+                  ) : <span className="para-text-xs text-[var(--text-muted)]">No email on file</span>}
                 </li>
               ))}
             </ul>

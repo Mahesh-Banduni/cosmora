@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useFormStatus } from "react-dom";
 import { Loader2, Trash2, Plus, Pencil, Tags } from "lucide-react";
@@ -24,6 +24,7 @@ import {
 } from "@/app/components/ui/store/Table";
 import type { ActionResult } from "@/lib/action-result";
 import Modal from "../ui/store/Modal";
+import Pagination from "@/app/components/ui/store/Pagination";
 
 export type AdminCategory = {
   id: string;
@@ -116,6 +117,10 @@ function CategoryFields({
 
 export function CategoriesTable({ categories }: { categories: AdminCategory[] }) {
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const editingCategory = categories.find((category) => category.id === editingId) ?? null;
+  const pageSize = 10;
   const router = useRouter();
 
   const [deleteState, deleteAction] = useActionState<
@@ -126,6 +131,12 @@ export function CategoriesTable({ categories }: { categories: AdminCategory[] })
   useOnChange(deleteState, (previous) => {
     if (deleteState?.ok && deleteState !== previous) router.refresh();
   });
+
+  const filtered = categories.filter((category) =>
+    `${category.name} ${category.description ?? ""}`.toLowerCase().includes(query.trim().toLowerCase())
+  );
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   if (categories.length === 0) {
     return (
@@ -139,6 +150,12 @@ export function CategoriesTable({ categories }: { categories: AdminCategory[] })
 
   return (
     <div className="flex flex-col gap-4">
+      <Input
+        value={query}
+        onChange={(event) => { setQuery(event.target.value); setPage(1); }}
+        placeholder="Search categories"
+        aria-label="Search categories"
+      />
       <Table>
         <TableHeader>
           <TableRow>
@@ -150,12 +167,8 @@ export function CategoriesTable({ categories }: { categories: AdminCategory[] })
         </TableHeader>
 
         <TableBody>
-          {categories.map((category) => {
-            const editing = editingId === category.id;
-
-            return (
-              <Fragment key={category.id}>
-                <TableRow>
+          {pageRows.map((category) => (
+                <TableRow key={category.id}>
                   <TableCell>
                     <span className="flex items-center gap-2.5">
                       <span
@@ -187,10 +200,10 @@ export function CategoriesTable({ categories }: { categories: AdminCategory[] })
                         type="button"
                         variant="ghost"
                         size="sm"
-                        onClick={() => setEditingId(editing ? null : category.id)}
+                        onClick={() => setEditingId(category.id)}
                         icon={<Pencil className="size-4" />}
                       >
-                        {editing ? "Close" : "Edit"}
+                        Edit
                       </Button>
 
                       <form action={deleteAction}>
@@ -208,22 +221,27 @@ export function CategoriesTable({ categories }: { categories: AdminCategory[] })
                     </span>
                   </TableCell>
                 </TableRow>
-
-                {editing ? (
-                  <TableRow>
-                    <TableCell colSpan={4} className="bg-[var(--muted)]">
-                      <EditCategoryForm
-                        category={category}
-                        onDone={() => setEditingId(null)}
-                      />
-                    </TableCell>
-                  </TableRow>
-                ) : null}
-              </Fragment>
-            );
-          })}
+          ))}
         </TableBody>
       </Table>
+
+      {editingCategory ? (
+        <Modal
+          open
+          onClose={() => setEditingId(null)}
+          title={`Edit ${editingCategory.name}`}
+          className="max-w-xl"
+        >
+          <EditCategoryForm
+            key={editingCategory.id}
+            category={editingCategory}
+            onDone={() => setEditingId(null)}
+          />
+        </Modal>
+      ) : null}
+
+      {filtered.length === 0 ? <p className="text-sm text-[var(--text-muted)]">No categories match your search.</p> : null}
+      <Pagination currentPage={page} totalPages={totalPages} totalResults={filtered.length} onPageChange={setPage} />
 
       {deleteState && !deleteState.ok ? (
         <p role="alert" className="text-[13px] text-[var(--destructive)]">
@@ -316,25 +334,23 @@ function EditCategoryForm({
     });
 
   return (
-    <form action={action} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <form action={action} className="flex flex-col gap-4">
       <input type="hidden" name="id" value={category.id} />
-
-      <div className="sm:col-span-2">
-              <CategoryFields category={category} idPrefix={`edit-${category.id}`} />
-      </div>
-
-      <div className="flex items-end gap-2">
-        <EditSubmitButton />
-        <Button type="button" variant="outline" onClick={onDone}>
-          Cancel
-        </Button>
-      </div>
+      <p className="text-sm leading-6 text-[var(--text-muted)]">Update the category name, description, and color used across the lead database.</p>
+      <CategoryFields category={category} idPrefix={`edit-${category.id}`} />
 
       {state && !state.ok ? (
-        <p role="alert" className="text-[13px] text-[var(--destructive)] sm:col-span-2 lg:col-span-4">
+        <p role="alert" className="text-[13px] text-[var(--destructive)]">
           {state.error}
         </p>
       ) : null}
+
+      <div className="flex flex-col-reverse justify-end gap-2 border-t border-[var(--border)] pt-4 sm:flex-row">
+        <Button type="button" variant="outline" onClick={onDone} className="w-full sm:w-auto">
+          Cancel
+        </Button>
+        <EditSubmitButton />
+      </div>
     </form>
   );
 }
@@ -343,8 +359,8 @@ function EditSubmitButton() {
   const { pending } = useFormStatus();
 
   return (
-    <Button type="submit" variant="primary" disabled={pending}>
-          {pending ? <PendingIcon /> : null}
+    <Button type="submit" variant="primary" disabled={pending} className="w-full sm:w-auto">
+      {pending ? <PendingIcon /> : null}
       {pending ? "Saving…" : "Save changes"}
     </Button>
   );

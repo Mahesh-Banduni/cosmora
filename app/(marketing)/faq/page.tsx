@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { MarketingShell } from "@/app/components/marketing/MarketingShell";
 import { PageHero, MarketingImage } from "@/app/components/marketing/Marketing";
 import { FaqAccordion, type FaqGroup } from "@/app/components/marketing/FaqAccordion";
@@ -107,31 +109,75 @@ export default function FaqPage() {
         eyebrow="FAQ"
         title="Questions we get asked most"
         description="If something here does not cover your case, the contact page reaches a real person rather than a form that goes nowhere."
-      />
+        image={{
+          src: "/images/marketing/home-matching-flow.jpg",
+          alt: "Colleagues walking through Cosmora lead matching and sending questions",
+          badge: "Direct answers",
+          caption: "Credits · Exclusions · SMTP · Compliance",
+        }}
+      >
+        <Link
+          href="/contact"
+          className="inline-flex h-11 items-center justify-center gap-2 rounded-[var(--radius-button)] bg-[var(--brand)] px-5 text-[14px] font-medium text-[var(--brand-foreground)] shadow-[var(--shadow-xs)] transition-colors hover:bg-[color-mix(in_srgb,var(--brand)_88%,white)]"
+        >
+          Ask a question
+          <ArrowRight size={16} aria-hidden />
+        </Link>
+        <Link
+          href="/features"
+          className="inline-flex h-11 items-center justify-center rounded-[var(--radius-button)] border border-[var(--border)] bg-[var(--surface)] px-5 text-[14px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+        >
+          See how it works
+        </Link>
+      </PageHero>
+
+      {/* Topic jump bar */}
+      <div className="border-b border-[var(--border)] bg-[var(--card)]">
+        <nav
+          aria-label="FAQ topics"
+          className="section-container flex items-center gap-2 overflow-x-auto py-3"
+        >
+          <span className="mr-2 shrink-0 text-[11px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
+            Topics
+          </span>
+          {GROUPS.map((group) => (
+            <a
+              key={group.id}
+              href={`#${group.id}`}
+              className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--background)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--input)] hover:text-[var(--text-primary)]"
+            >
+              {group.title}
+            </a>
+          ))}
+        </nav>
+      </div>
 
       <section className="section-container section-padding">
-        <div className="grid gap-scale-lg-10 lg:grid-cols-[1.5fr_1fr]">
+        <div className="grid gap-12 lg:grid-cols-[1.5fr_1fr]">
           <FaqAccordion groups={GROUPS} />
 
-          <aside className="flex flex-col gap-scale-md-6 lg:sticky lg:top-24 lg:self-start">
+          <aside className="flex flex-col gap-6 lg:sticky lg:top-24 lg:self-start">
             <MarketingImage
               src="/images/marketing/support-conversation.jpg"
               alt="Support conversation over a laptop"
               ratio="4/3"
             />
 
-            <div className="rounded-[var(--radius-2xl)] border border-[var(--border)] bg-[var(--muted)] p-scale-md-6">
-              <h2 className="h6">Still stuck?</h2>
-              <p className="para-text-sm mt-scale-sm-3 text-[var(--text-secondary)]">
+            <div className="rounded-[var(--radius-2xl)] border border-[var(--border)] bg-[var(--card)] p-6 shadow-[var(--shadow-sm)]">
+              <h2 className="text-[17px] font-semibold text-[var(--text-primary)]">
+                Still stuck?
+              </h2>
+              <p className="para-text-sm mt-2 text-[var(--text-secondary)]">
                 Send us the question and a real person will answer. Bug reports
                 are especially welcome.
               </p>
-              <a
+              <Link
                 href="/contact"
-                className="mt-scale-md-5 inline-flex h-10 items-center justify-center rounded-[var(--radius-button)] bg-[var(--brand)] px-scale-md-4 para-text-sm font-medium text-[var(--brand-foreground)] transition-colors hover:bg-[color-mix(in_srgb,var(--brand)_88%,white)]"
+                className="mt-5 inline-flex h-10 w-full items-center justify-center gap-2 rounded-[var(--radius-button)] bg-[var(--brand)] px-4 text-[14px] font-medium text-[var(--brand-foreground)] transition-colors hover:bg-[color-mix(in_srgb,var(--brand)_88%,white)]"
               >
                 Contact support
-              </a>
+                <ArrowRight size={14} aria-hidden />
+              </Link>
             </div>
           </aside>
         </div>

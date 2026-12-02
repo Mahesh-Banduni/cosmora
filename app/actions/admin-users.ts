@@ -197,28 +197,59 @@ export async function adjustCreditsAction(
   }
 
   try {
-    const ledger = await prisma.creditTransaction.findMany({
-      where: { userId: id },
-      orderBy: { createdAt: "desc" },
-      take: 1,
+    const result = await prisma.$transaction<
+      ActionResult<{ actualAmount: number; balanceAfter: number }>
+    >(async (tx) => {
+      const target = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "User" WHERE id = ${id} FOR UPDATE
+      `;
+      if (target.length === 0) {
+        return fail("User not found.");
+      }
+
+      const latest = await tx.creditTransaction.findFirst({
+        where: { userId: id },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { balanceAfter: true },
+      });
+
+      const currentBalance = latest?.balanceAfter ?? 0;
+      const actualAmount =
+        amount < 0 ? -Math.min(currentBalance, Math.abs(amount)) : amount;
+
+      if (actualAmount === 0) {
+        return fail("User already has 0 credits.");
+      }
+
+      const balanceAfter = currentBalance + actualAmount;
+
+      await tx.creditTransaction.create({
+        data: { userId: id, amount: actualAmount, balanceAfter, reason },
+      });
+
+      return ok({ actualAmount, balanceAfter });
     });
 
-    const balanceAfter = Math.max(0, (ledger[0]?.balanceAfter ?? 0) + amount);
-
-    await prisma.creditTransaction.create({
-      data: { userId: id, amount, balanceAfter, reason },
-    });
+    if (!result.ok) {
+      return result;
+    }
 
     await audit({
       userId: admin.id,
       action: "credits.adjust",
       entityType: "User",
       entityId: id,
-      metadata: { amount, balanceAfter },
+      metadata: {
+        amount: result.data.actualAmount,
+        balanceAfter: result.data.balanceAfter,
+      },
     });
 
     revalidatePath("/admin/users");
-    return ok(undefined, `Balance updated to ${balanceAfter} credits.`);
+    revalidatePath("/dashboard");
+    revalidatePath("/dashboard/leads");
+    revalidatePath("/dashboard/settings");
+    return ok(undefined, `Balance updated to ${result.data.balanceAfter} credits.`);
   } catch (error) {
     return fail(messageOf(error));
   }

@@ -1,71 +1,69 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import type { Prisma } from "@/lib/generated/prisma/client";
+import { firstSearchParam, type PageSearchParams } from "@/lib/search-params";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { PageHeader } from "@/app/components/dashboard/PageHeader";
 import { Card, StatCard, Badge, EmptyState } from "@/app/components/dashboard/Card";
-import { CampaignControls } from "@/app/components/dashboard/CampaignManager";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/app/components/ui/store/Table";
+import { CampaignControls, CampaignEmailLog } from "@/app/components/dashboard/CampaignManager";
 import { Mail, Send, MousePointerClick, Reply } from "lucide-react";
-import { formatDateTime, formatNumber, formatPercent } from "@/lib/utils";
+import { formatNumber, formatPercent } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
-
-const emailTone: Record<string, "success" | "warning" | "danger" | "neutral"> = {
-  SENT: "neutral",
-  DELIVERED: "success",
-  OPENED: "success",
-  CLICKED: "success",
-  REPLIED: "success",
-  BOUNCED: "danger",
-  FAILED: "danger",
-  UNSUBSCRIBED: "warning",
-  QUEUED: "neutral",
-  SENDING: "warning",
-};
+const EMAIL_STATUSES = ["QUEUED", "SENDING", "SENT", "DELIVERED", "BOUNCED", "OPENED", "CLICKED", "REPLIED", "UNSUBSCRIBED", "FAILED"] as const;
 
 export default async function CampaignDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: PageSearchParams;
 }) {
   const user = await requireUser();
   const { id } = await params;
+  const resolvedSearchParams = await searchParams;
+  const q = firstSearchParam(resolvedSearchParams.q);
+  const status = firstSearchParam(resolvedSearchParams.status);
+  const page = firstSearchParam(resolvedSearchParams.page);
+  const query = q?.trim() ?? "";
+  const statusFilter = EMAIL_STATUSES.includes(status as (typeof EMAIL_STATUSES)[number]) ? status! : "";
+  const currentPage = Math.max(1, Number.parseInt(page ?? "1", 10) || 1);
+  const pageSize = 25;
 
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: user.id },
     include: {
       smtpAccount: { select: { name: true, fromEmail: true, isVerified: true } },
-      emails: { orderBy: { createdAt: "desc" }, take: 50 },
-      _count: { select: { leads: true } },
+      _count: { select: { leads: true, emails: true } },
     },
   });
 
   if (!campaign) notFound();
 
-  const countStatus = (status: string) =>
-    campaign.emails.filter((email) => email.status === status).length;
-
-  const sent = campaign.emails.filter((email) =>
-    ["SENT", "DELIVERED", "OPENED", "CLICKED", "REPLIED"].includes(email.status)
-  ).length;
-  const delivered = campaign.emails.filter((email) =>
-    ["DELIVERED", "OPENED", "CLICKED", "REPLIED"].includes(email.status)
-  ).length;
-  const opened = campaign.emails.filter((email) =>
-    ["OPENED", "CLICKED", "REPLIED"].includes(email.status)
-  ).length;
-  const clicked = campaign.emails.filter((email) =>
-    ["CLICKED", "REPLIED"].includes(email.status)
-  ).length;
+  const emailWhere: Prisma.EmailQueueWhereInput = {
+    campaignId: campaign.id,
+    ...(statusFilter ? { status: statusFilter as Prisma.EmailQueueWhereInput["status"] } : {}),
+    ...(query ? {
+      OR: [
+        { emailAddress: { contains: query, mode: "insensitive" } },
+        { lastError: { contains: query, mode: "insensitive" } },
+      ]
+    } : {}),
+  };
+  const [emails, filteredEmailCount, groupedStatuses] = await Promise.all([
+    prisma.emailQueue.findMany({ where: emailWhere, orderBy: { createdAt: "desc" }, skip: (currentPage - 1) * pageSize, take: pageSize }),
+    prisma.emailQueue.count({ where: emailWhere }),
+    prisma.emailQueue.groupBy({ by: ["status"], where: { campaignId: campaign.id }, _count: { _all: true } }),
+  ]);
+  const statusCounts = Object.fromEntries(groupedStatuses.map((row) => [row.status, row._count._all]));
+  const countStatus = (value: string) => statusCounts[value] ?? 0;
+  const sent = countStatus("SENT") + countStatus("DELIVERED") + countStatus("OPENED") + countStatus("CLICKED") + countStatus("REPLIED");
+  const delivered = countStatus("DELIVERED") + countStatus("OPENED") + countStatus("CLICKED") + countStatus("REPLIED");
+  const opened = countStatus("OPENED") + countStatus("CLICKED") + countStatus("REPLIED");
+  const clicked = countStatus("CLICKED") + countStatus("REPLIED");
   const bounced = countStatus("BOUNCED");
+  const emailTotalPages = Math.max(1, Math.ceil(filteredEmailCount / pageSize));
 
   return (
     <>
@@ -132,55 +130,16 @@ export default async function CampaignDetailPage({
 
       <Card
         title="Email log"
-        description="The 50 most recent messages in this campaign."
+        description={`${campaign._count.emails.toLocaleString()} recipient events · Search and filter delivery activity.`}
         padded={true}
       >
-        {campaign.emails.length === 0 ? (
-          <div className="p-scale-md-6">
-            <EmptyState
-              title="No emails queued"
-              description="Start the campaign to queue messages for each selected lead."
-            />
-          </div>
+        {emails.length === 0 ? (
+          <EmptyState
+            title={campaign._count.emails === 0 ? "No emails queued" : "No messages match"}
+            description={campaign._count.emails === 0 ? "Start the campaign to queue messages for each selected lead." : "Try another recipient, error or status filter."}
+          />
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Recipient</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Sent</TableHead>
-                <TableHead>Opened</TableHead>
-                <TableHead>Clicked</TableHead>
-                <TableHead>Error</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {campaign.emails.map((email) => (
-                <TableRow key={email.id}>
-                  <TableCell className="text-sm text-[var(--text-primary)]">
-                    {email.emailAddress}
-                  </TableCell>
-                  <TableCell>
-                    <Badge tone={emailTone[email.status] ?? "neutral"}>
-                      {email.status}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    {email.sentAt ? formatDateTime(email.sentAt) : "—"}
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    {email.openedAt ? formatDateTime(email.openedAt) : "—"}
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    {email.clickedAt ? formatDateTime(email.clickedAt) : "—"}
-                  </TableCell>
-                  <TableCell className="max-w-[220px] truncate text-sm">
-                    {email.lastError ?? "—"}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <CampaignEmailLog emails={emails} campaignId={campaign.id} query={query} statusFilter={statusFilter} page={currentPage} totalPages={emailTotalPages} totalResults={filteredEmailCount} />
         )}
       </Card>
 
@@ -198,7 +157,7 @@ export default async function CampaignDetailPage({
           }
         >
           <div
-            className="overflow-hidden rounded-xl border border-[var(--border)]"
+            className="dashboard-subpanel overflow-hidden rounded-xl border border-[var(--border)]"
             style={{ height: "460px" }}
           >
             <iframe

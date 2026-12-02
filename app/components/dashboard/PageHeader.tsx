@@ -19,8 +19,8 @@ export function PageHeader({
   breadcrumb,
 }: PageHeaderProps) {
   return (
-    <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-      <div className="flex min-w-0 flex-col gap-2">
+    <header className="flex min-w-0 flex-col gap-4 border-b border-[var(--border)] pb-5 lg:flex-row lg:items-end lg:justify-between">
+      <div className="flex min-w-0 flex-col gap-1.5">
         {breadcrumb && breadcrumb.length > 0 ? (
           <nav aria-label="Breadcrumb">
             <ol className="flex flex-wrap items-center gap-1.5 text-[12px] leading-[1.4] text-[var(--text-muted)]">
@@ -49,17 +49,19 @@ export function PageHeader({
           </nav>
         ) : null}
 
-        <h2 className="h3">{title}</h2>
+        <h1 className="font-heading text-[24px] font-bold leading-[1.18] tracking-[-0.028em] text-[var(--text-primary)] sm:text-[28px]">
+          {title}
+        </h1>
 
         {description ? (
-          <p className="max-w-[68ch] text-[14px] leading-[1.55] text-[var(--text-secondary)]">
+          <p className="max-w-[66ch] text-[14px] leading-[1.55] text-[var(--text-secondary)]">
             {description}
           </p>
         ) : null}
       </div>
 
       {actions ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
+        <div className="flex w-full flex-wrap items-center gap-2.5 lg:w-auto lg:shrink-0">{actions}</div>
       ) : null}
     </header>
   );

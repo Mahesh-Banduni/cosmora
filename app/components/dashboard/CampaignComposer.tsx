@@ -16,6 +16,7 @@ import { Card, Badge } from "@/app/components/dashboard/Card";
 import Button from "@/app/components/ui/store/Button";
 import Input from "@/app/components/ui/store/Input";
 import Label from "@/app/components/ui/store/Label";
+import Pagination from "@/app/components/ui/store/Pagination";
 import {
   Select,
   SelectContent,
@@ -85,7 +86,7 @@ function EmailPreview({ html, subject }: { html: string; subject: string }) {
       }
     >
       <div className="flex flex-col gap-scale-sm-4">
-        <div className="flex flex-col gap-scale-sm-2 rounded-xl border border-[var(--border)] bg-[var(--muted)] p-scale-sm-4">
+        <div className="dashboard-subpanel flex flex-col gap-scale-sm-2 rounded-xl border border-[var(--border)] bg-[var(--muted)] p-4 sm:p-5">
           <div className="flex flex-col gap-scale-sm-1">
             <span className="para-text-xxs uppercase tracking-wider text-[var(--text-muted)]">
               Subject
@@ -98,8 +99,8 @@ function EmailPreview({ html, subject }: { html: string; subject: string }) {
 
         {html.trim() ? (
           <div
-            className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--muted)]"
-            style={{ height: "460px" }}
+            className="dashboard-subpanel overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--muted)]"
+            style={{ height: "clamp(340px, 55vh, 560px)" }}
           >
             <iframe
               title="Email preview"
@@ -168,6 +169,8 @@ export function CampaignComposer({
   const [html, setHtml] = useState(defaultHtml);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [leadPage, setLeadPage] = useState(1);
+  const leadPageSize = 25;
   const [bodyError, setBodyError] = useState<string | null>(null);
 
   useOnChange(state, () => {
@@ -186,6 +189,8 @@ export function CampaignComposer({
         lead.email.toLowerCase().includes(needle)
     );
   }, [leads, query]);
+  const leadTotalPages = Math.max(1, Math.ceil(filtered.length / leadPageSize));
+  const visibleLeads = filtered.slice((leadPage - 1) * leadPageSize, leadPage * leadPageSize);
 
   function toggleLead(contactId: string) {
     setSelected((previous) => {
@@ -454,7 +459,7 @@ export function CampaignComposer({
                 <div className="min-w-[240px] flex-1">
                   <Input
                     value={query}
-                    onChange={(event) => setQuery(event.target.value)}
+                    onChange={(event) => { setQuery(event.target.value); setLeadPage(1); }}
                     placeholder="Filter by company, contact or email…"
                     aria-label="Filter leads"
                   />
@@ -467,12 +472,12 @@ export function CampaignComposer({
                   icon={<Check size={15} aria-hidden />}
                   disabled={filtered.length === 0}
                 >
-                  {allVisibleSelected ? "Clear visible" : "Select all visible"}
+                  {allVisibleSelected ? "Clear matches" : "Select all matches"}
                 </Button>
               </div>
 
               <ul className="max-h-[320px] overflow-y-auto divide-y divide-[var(--border)]">
-                {filtered.map((lead) => (
+                {visibleLeads.map((lead) => (
                   <li key={lead.contactId}>
                     <label className="flex cursor-pointer items-center gap-scale-sm-3 px-scale-sm-2 py-scale-sm-2.5 hover:bg-[var(--surface-hover)]">
                       <input
@@ -501,6 +506,8 @@ export function CampaignComposer({
                   </li>
                 ))}
               </ul>
+
+              <Pagination currentPage={leadPage} totalPages={leadTotalPages} totalResults={filtered.length} onPageChange={setLeadPage} />
 
               {filtered.length === 0 ? (
                 <p className="para-text-sm text-[var(--text-muted)]">

@@ -244,12 +244,15 @@ export function CreateCompanyForm() {
 export function LeadsTable({
   companies,
   query,
+  statusFilter,
 }: {
   companies: CompanyRow[];
   query: string;
+  statusFilter: string;
 }) {
   const router = useRouter();
   const [search, setSearch] = useState(query);
+  const [status, setStatus] = useState(statusFilter);
 
   return (
     <div className="flex flex-col gap-scale-md-4">
@@ -259,6 +262,7 @@ export function LeadsTable({
           event.preventDefault();
           const params = new URLSearchParams();
           if (search.trim()) params.set("q", search.trim());
+          if (status && status !== "ALL") params.set("status", status);
           router.push(`/admin/leads?${params.toString()}`);
         }}
       >
@@ -274,6 +278,17 @@ export function LeadsTable({
             aria-label="Search companies"
           />
         </div>
+        <select value={status} onChange={(event) => {
+          const nextStatus = event.target.value;
+          setStatus(nextStatus);
+          const params = new URLSearchParams();
+          if (search.trim()) params.set("q", search.trim());
+          if (nextStatus && nextStatus !== "ALL") params.set("status", nextStatus);
+          router.push(`/admin/leads?${params.toString()}`);
+        }} aria-label="Filter companies by availability" className="h-10 min-w-[190px] rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--text-primary)]">
+          <option value="ALL">All availability</option>
+          {statusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
         <Button type="submit" variant="outline">
           Search
         </Button>
@@ -397,7 +412,7 @@ function AvailabilityRow({ company }: { company: CompanyRow }) {
             <input type="hidden" name="id" value={company.id} />
                       <Select
               name="status"
-              defaultValue={company.status}
+              value={company.status}
                         onValueChange={() => availabilityFormRef.current?.requestSubmit()}
                       >
                         <SelectTrigger

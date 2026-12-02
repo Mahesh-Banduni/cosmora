@@ -1,13 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { Loader2, Trash2, Plug, Send, ShieldCheck, Star } from "lucide-react";
 import { Card, Badge, EmptyState } from "@/app/components/dashboard/Card";
 import Button from "@/app/components/ui/store/Button";
 import Input from "@/app/components/ui/store/Input";
 import Label from "@/app/components/ui/store/Label";
+import Pagination from "@/app/components/ui/store/Pagination";
 import {
   createSmtpAccountAction,
   deleteSmtpAccountAction,
@@ -63,6 +64,16 @@ function SubmitButton({
 
 export function SmtpManager({ accounts }: { accounts: SmtpRow[] }) {
   const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [verification, setVerification] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const pageSize = 5;
+  const filteredAccounts = accounts.filter((account) =>
+    (!query.trim() || `${account.name} ${account.host} ${account.fromEmail} ${account.username}`.toLowerCase().includes(query.trim().toLowerCase())) &&
+    (verification === "ALL" || (verification === "VERIFIED" ? account.isVerified : !account.isVerified))
+  );
+  const totalPages = Math.max(1, Math.ceil(filteredAccounts.length / pageSize));
+  const pageAccounts = filteredAccounts.slice((page - 1) * pageSize, page * pageSize);
 
   const [saveState, saveAction] = useActionState<
     ActionResult<{ id: string }> | null,
@@ -82,22 +93,29 @@ export function SmtpManager({ accounts }: { accounts: SmtpRow[] }) {
     <div className="flex flex-col gap-scale-md-6">
       <Card
         title="Connected accounts"
-        description="Outreach is sent from your own email infrastructure."
+        description={`${accounts.length} account${accounts.length === 1 ? "" : "s"} · Outreach is sent from your own email infrastructure.`}
         padded={true}
       >
         {accounts.length === 0 ? (
-          <div className="p-scale-md-6">
-            <EmptyState
-              title="No SMTP accounts yet"
-              description="Add your provider credentials below to start sending campaigns."
-            />
-          </div>
+          <EmptyState
+            title="No SMTP accounts yet"
+            description="Add your provider credentials below to start sending campaigns."
+          />
         ) : (
-          <ul className="divide-y divide-[var(--border)]">
-            {accounts.map((account) => (
-              <SmtpAccountRow key={account.id} account={account} />
-            ))}
-          </ul>
+          <div className="flex flex-col gap-4">
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px]">
+              <Input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder="Search account, host, or sender" aria-label="Search SMTP accounts" />
+              <select value={verification} onChange={(event) => { setVerification(event.target.value); setPage(1); }} aria-label="Filter SMTP accounts by verification" className="h-10 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm">
+                <option value="ALL">All verification states</option><option value="VERIFIED">Verified</option><option value="UNVERIFIED">Unverified</option>
+              </select>
+            </div>
+            {pageAccounts.length === 0 ? <EmptyState title="No accounts match" description="Try changing your search or verification filter." /> : (
+              <ul className="divide-y divide-[var(--border)]">
+                {pageAccounts.map((account) => <SmtpAccountRow key={account.id} account={account} />)}
+              </ul>
+            )}
+            <Pagination currentPage={page} totalPages={totalPages} totalResults={filteredAccounts.length} onPageChange={setPage} />
+          </div>
         )}
       </Card>
 

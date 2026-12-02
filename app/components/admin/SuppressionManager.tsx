@@ -14,6 +14,7 @@ import {
 } from "@/app/components/ui/store/Table";
 import { Card, Badge, EmptyState } from "@/app/components/dashboard/Card";
 import Button from "@/app/components/ui/store/Button";
+import Pagination from "@/app/components/ui/store/Pagination";
 import Input from "@/app/components/ui/store/Input";
 import Label from "@/app/components/ui/store/Label";
 import {
@@ -66,8 +67,18 @@ function SubmitButton({
 
 export function SuppressionManager({
   entries,
+  query: initialQuery,
+  reasonFilter: initialReason,
+  page,
+  total,
+  totalPages,
 }: {
   entries: SuppressionRow[];
+  query: string;
+  reasonFilter: string;
+  page: number;
+  total: number;
+  totalPages: number;
 }) {
   const router = useRouter();
   const [addState, addAction] = useActionState<ActionResult | null, FormData>(
@@ -78,15 +89,20 @@ export function SuppressionManager({
     removeSuppressionAction,
     null
   );
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
+  const [reasonFilter, setReasonFilter] = useState(initialReason);
 
   useEffect(() => {
     if (addState?.ok || removeState?.ok) router.refresh();
   }, [addState, removeState, router]);
 
-  const filtered = entries.filter((entry) =>
-    !query.trim() ? true : entry.email.toLowerCase().includes(query.trim().toLowerCase())
-  );
+  const applyFilters = (nextPage = 1) => {
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("q", query.trim());
+    if (reasonFilter) params.set("reason", reasonFilter);
+    if (nextPage > 1) params.set("page", String(nextPage));
+    router.push(`/admin/compliance?${params.toString()}`);
+  };
 
   return (
     <div className="flex flex-col gap-scale-md-6">
@@ -142,20 +158,34 @@ export function SuppressionManager({
 
       <Card
         title="Suppressed addresses"
-        description={`${entries.length} addresses blocked from all outreach`}
+        description={`${total.toLocaleString()} addresses blocked from all outreach`}
       >
         <div className="flex flex-col gap-scale-md-4">
-          <Input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Filter by email…"
-            aria-label="Filter suppression list"
-          />
+          <form onSubmit={(event) => { event.preventDefault(); applyFilters(); }} className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px_auto]">
+            <Input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search email or source"
+              aria-label="Filter suppression list"
+            />
+            <select value={reasonFilter} onChange={(event) => {
+              const nextReason = event.target.value;
+              setReasonFilter(nextReason);
+              const params = new URLSearchParams();
+              if (query.trim()) params.set("q", query.trim());
+              if (nextReason) params.set("reason", nextReason);
+              router.push(`/admin/compliance?${params.toString()}`);
+            }} aria-label="Filter by suppression reason" className="h-10 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm">
+              <option value="">All reasons</option>
+              {["DO_NOT_CONTACT", "MANUAL", "UNSUBSCRIBE", "BOUNCE", "INVALID_EMAIL"].map((reason) => <option key={reason} value={reason}>{reason.replaceAll("_", " ")}</option>)}
+            </select>
+            <Button type="submit" variant="outline">Apply</Button>
+          </form>
 
-          {filtered.length === 0 ? (
+          {entries.length === 0 ? (
             <EmptyState
-              title="No suppressed addresses"
-              description="Addresses appear here automatically when someone unsubscribes or an email hard-bounces."
+              title={total === 0 && !query && !reasonFilter ? "No suppressed addresses" : "No matching addresses"}
+              description={total === 0 && !query && !reasonFilter ? "Addresses appear here automatically when someone unsubscribes or an email hard-bounces." : "Try another email, source, or suppression reason."}
             />
           ) : (
             <Table>
@@ -168,7 +198,7 @@ export function SuppressionManager({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filtered.map((entry) => (
+                {entries.map((entry) => (
                   <TableRow key={entry.email}>
                     <TableCell className="text-sm text-[var(--text-primary)]">
                       {entry.email}
@@ -199,6 +229,7 @@ export function SuppressionManager({
               </TableBody>
             </Table>
           )}
+          <Pagination currentPage={page} totalPages={totalPages} totalResults={total} onPageChange={applyFilters} />
         </div>
       </Card>
     </div>

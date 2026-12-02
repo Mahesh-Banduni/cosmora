@@ -61,19 +61,20 @@ export default function CategoryAssignmentForm({
           No categories available yet.
         </p>
       ) : (
-        <ul className="flex flex-col gap-scale-sm-3">
+        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
           {categories.map((category) => (
-            <li key={category.id} className="flex items-center gap-scale-sm-2">
+            <li key={category.id} className="flex min-w-0 items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 transition-colors hover:bg-[var(--surface-hover)]">
               <input
                 id={`category-${category.id}`}
                 name="categoryIds"
                 type="checkbox"
                 value={category.id}
                 defaultChecked={selectedCategoryIds.includes(category.id)}
-                className="size-4 accent-[var(--brand)]"
+                className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]"
               />
-              <Label htmlFor={`category-${category.id}`}>
-                {category.name}
+              <Label htmlFor={`category-${category.id}`} className="min-w-0 cursor-pointer">
+                <span className="block text-sm font-medium">{category.name}</span>
+                {category.description ? <span className="mt-1 block text-xs leading-5 text-[var(--text-muted)]">{category.description}</span> : null}
               </Label>
             </li>
           ))}

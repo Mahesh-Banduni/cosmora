@@ -5,7 +5,6 @@ import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
 import { encryptSecret } from "@/lib/crypto";
 import { testSmtpConnection, buildTransport } from "@/lib/smtp";
-import { generateEmail, type GeneratedEmail } from "@/lib/lead-intelligence";
 import {
   fail,
   messageOf,
@@ -143,8 +142,8 @@ export async function testSmtpAccountAction(
   const outcome = await testSmtpConnection(config);
 
   if (accountId) {
-    await prisma.smtpAccount.update({
-      where: { id: accountId },
+    await prisma.smtpAccount.updateMany({
+      where: { id: accountId, userId: user.id },
       data: {
         isVerified: outcome.ok,
         lastTestedAt: new Date(),
@@ -263,34 +262,6 @@ export async function setDefaultSmtpAction(
 /* ==========================================================================
    Email composition
    ========================================================================== */
-
-export async function generateEmailAction(
-  _prev: ActionResult<GeneratedEmail> | null,
-  formData: FormData
-): Promise<ActionResult<GeneratedEmail>> {
-  await requireUser();
-
-  const productOrService = parseString(formData.get("productOrService"));
-  if (!productOrService) return fail("Describe what you are selling.");
-
-  try {
-    return ok(
-      await generateEmail({
-        productOrService,
-        valueProposition: parseString(formData.get("valueProposition")) ?? "",
-        tone: parseString(formData.get("tone")) ?? "Professional and concise",
-        audience: parseString(formData.get("audience")) ?? "business decision makers",
-        callToAction: parseString(formData.get("callToAction")) ?? "Book a short call",
-        senderName: parseString(formData.get("senderName")) ?? "",
-        companyName: parseString(formData.get("companyName")) ?? "",
-        instructions: parseString(formData.get("instructions")) ?? undefined,
-      }),
-      "Email generated."
-    );
-  } catch (error) {
-    return fail(messageOf(error));
-  }
-}
 
 export async function saveEmailTemplateAction(
   _prev: ActionResult<{ id: string }> | null,
@@ -491,6 +462,13 @@ export async function updateCampaignStatusAction(
     }
 
     if (action === "schedule") {
+      if (campaign.status !== "DRAFT" && campaign.status !== "SCHEDULED") {
+        return fail("Only a draft or scheduled campaign can be scheduled.");
+      }
+      if (!campaign.smtpAccountId) {
+        return fail("Connect an SMTP account before scheduling.");
+      }
+
       const scheduledAt = parseString(formData.get("scheduledAt"));
 
       if (!scheduledAt) return fail("Choose a send time.");
@@ -503,18 +481,42 @@ export async function updateCampaignStatusAction(
         return fail("Choose a time in the future.");
       }
 
+      const recipientCount = await prisma.campaignLead.count({
+        where: { campaignId },
+      });
+      if (recipientCount === 0) {
+        return fail("Add at least one lead before scheduling.");
+      }
+
+      const queued = await prisma.emailQueue.count({
+        where: { campaignId, status: "QUEUED" },
+      });
+
+      if (queued === 0) {
+        await queueCampaignRecipients(campaignId, user.id, date);
+      } else {
+        await prisma.emailQueue.updateMany({
+          where: { campaignId, status: "QUEUED" },
+          data: { scheduledFor: date },
+        });
+      }
+
       await prisma.campaign.update({
         where: { id: campaignId },
         data: { status: "SCHEDULED", scheduledAt: date },
       });
 
       revalidatePath(`/dashboard/campaigns/${campaignId}`);
+      revalidatePath("/dashboard/campaigns");
       return ok(undefined, "Campaign scheduled.");
     }
 
     if (action === "start") {
       if (campaign.status === "SENDING") {
         return fail("This campaign is already sending.");
+      }
+      if (campaign.status === "COMPLETED" || campaign.status === "CANCELLED") {
+        return fail("This campaign has already finished and cannot be started.");
       }
       if (!campaign.smtpAccountId) {
         return fail("Connect an SMTP account before sending.");
@@ -534,18 +536,27 @@ export async function updateCampaignStatusAction(
 
       if (queued === 0) {
         await queueCampaignRecipients(campaignId, user.id);
+      } else {
+        await prisma.emailQueue.updateMany({
+          where: { campaignId, status: "QUEUED" },
+          data: { scheduledFor: new Date() },
+        });
       }
 
       await prisma.campaign.update({
         where: { id: campaignId },
-        data: { status: "SENDING", startedAt: new Date(), pausedAt: null },
+        data: { status: "SENDING", startedAt: campaign.startedAt ?? new Date(), pausedAt: null },
       });
 
       revalidatePath(`/dashboard/campaigns/${campaignId}`);
+      revalidatePath("/dashboard/campaigns");
       return ok(undefined, "Campaign started.");
     }
 
     if (action === "cancel") {
+      if (campaign.status === "COMPLETED" || campaign.status === "CANCELLED") {
+        return fail("This campaign is already finished.");
+      }
       await prisma.campaign.update({
         where: { id: campaignId },
         data: { status: "CANCELLED" },
@@ -556,6 +567,7 @@ export async function updateCampaignStatusAction(
       });
 
       revalidatePath(`/dashboard/campaigns/${campaignId}`);
+      revalidatePath("/dashboard/campaigns");
       return ok(undefined, "Campaign cancelled.");
     }
 
@@ -568,7 +580,11 @@ export async function updateCampaignStatusAction(
 /**
  * Creates one queue row per campaign recipient, skipping suppressed addresses.
  */
-async function queueCampaignRecipients(campaignId: string, userId: string) {
+async function queueCampaignRecipients(
+  campaignId: string,
+  userId: string,
+  scheduledFor: Date = new Date()
+) {
   const { randomBytes } = await import("crypto");
 
   const recipients = await prisma.campaignLead.findMany({
@@ -592,6 +608,7 @@ async function queueCampaignRecipients(campaignId: string, userId: string) {
         campaignId,
         contactId: recipient.contactId,
         emailAddress: email,
+        scheduledFor,
         trackingToken: randomBytes(16).toString("hex"),
       },
     });

@@ -170,7 +170,7 @@ export async function runMatchAction(
 export async function getCreditBalance(userId: string): Promise<number> {
   const latest = await prisma.creditTransaction.findFirst({
     where: { userId },
-    orderBy: { createdAt: "desc" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: { balanceAfter: true },
   });
 
@@ -185,60 +185,71 @@ export async function unlockLeadAction(
   const leadId = parseString(formData.get("leadId"));
   if (!leadId) return fail("Lead id is required.");
 
-  const lead = await prisma.lead.findUnique({
-    where: { id: leadId },
-    include: { company: true },
-  });
-
-  if (!lead) return fail("That lead no longer exists.");
-    if (!lead.company) return fail("This lead has no company record.");
-
-    // Backend permission check: locked/archived companies are never unlockable.
-    if (lead.company.status === "LOCKED" || lead.company.status === "ARCHIVED") {
-      return fail("This company is not currently available.");
-    }
-
-  const alreadyUnlocked = await prisma.leadUnlock.findUnique({
-    where: { leadId_userId: { leadId, userId: user.id } },
-  });
-
-  if (alreadyUnlocked) {
-    await prisma.lead.update({
-      where: { id: leadId },
-      data: { availability: "UNLOCKED" },
-    });
-    revalidatePath("/dashboard/leads");
-    return ok(undefined, "You already have access to this lead.");
-  }
-
-  const balance = await getCreditBalance(user.id);
-
-  if (balance < 1) {
-    return fail("You are out of credits. Ask an administrator for more.");
-  }
-
   try {
-    await prisma.$transaction([
-      prisma.leadUnlock.create({
+    const outcome = await prisma.$transaction(async (tx) => {
+      // Serialize concurrent credit/unlock operations for this user.
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${user.id} FOR UPDATE`;
+
+      const lead = await tx.lead.findUnique({
+        where: { id: leadId },
+        include: { company: true },
+      });
+
+      if (!lead) return fail("That lead no longer exists.");
+      if (!lead.company) return fail("This lead has no company record.");
+
+      const alreadyUnlocked = await tx.leadUnlock.findUnique({
+        where: { leadId_userId: { leadId, userId: user.id } },
+      });
+
+      if (alreadyUnlocked) {
+        return ok(undefined, "You already have access to this lead.");
+      }
+
+      // Backend permission check: hidden leads or locked/archived companies are never unlockable.
+      if (
+        lead.availability === "HIDDEN" ||
+        lead.company.status === "LOCKED" ||
+        lead.company.status === "ARCHIVED"
+      ) {
+        return fail("This company is not currently available.");
+      }
+
+      const latest = await tx.creditTransaction.findFirst({
+        where: { userId: user.id },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { balanceAfter: true },
+      });
+      const balance = latest?.balanceAfter ?? 0;
+
+      if (balance < 1) {
+        return fail("You are out of credits. Ask an administrator for more.");
+      }
+
+      await tx.leadUnlock.create({
         data: { leadId, userId: user.id, creditsUsed: 1 },
-      }),
-      prisma.creditTransaction.create({
+      });
+
+      await tx.creditTransaction.create({
         data: {
           userId: user.id,
           amount: -1,
           balanceAfter: balance - 1,
           reason: `Unlocked ${lead.company.name}`,
         },
-      }),
-      prisma.lead.update({
-        where: { id: leadId },
-        data: { availability: "UNLOCKED" },
-      }),
-    ]);
+      });
 
-    revalidatePath("/dashboard/leads");
-    revalidatePath("/dashboard");
-    return ok(undefined, "Lead unlocked.");
+      return ok(undefined, "Lead unlocked.");
+    });
+
+    if (outcome.ok) {
+      revalidatePath("/dashboard/leads");
+      revalidatePath("/dashboard/saved");
+      revalidatePath("/dashboard");
+      revalidatePath("/dashboard/settings");
+    }
+
+    return outcome;
   } catch (error) {
     return fail(messageOf(error));
   }
@@ -265,6 +276,16 @@ export async function toggleSavedLeadAction(
     return ok({ saved: false }, "Removed from saved leads.");
   }
 
+  const lead = await prisma.lead.findFirst({
+    where: {
+      id: leadId,
+      availability: { not: "HIDDEN" },
+      company: { status: { in: ["AVAILABLE", "RESERVED"] } },
+    },
+    select: { id: true },
+  });
+  if (!lead) return fail("This lead is not available to save.");
+
   await prisma.savedLead.create({ data: { leadId, userId: user.id } });
   revalidatePath("/dashboard/leads");
   revalidatePath("/dashboard/saved");
@@ -282,6 +303,12 @@ export async function addTagAction(
 
   if (!leadId || !name) return fail("Lead and tag name are required.");
 
+  const unlocked = await prisma.leadUnlock.findUnique({
+    where: { leadId_userId: { leadId, userId: user.id } },
+    select: { id: true },
+  });
+  if (!unlocked) return fail("Unlock this lead before adding tags.");
+
   try {
     await prisma.leadTag.upsert({
       where: { leadId_userId_name: { leadId, userId: user.id, name } },
@@ -290,6 +317,7 @@ export async function addTagAction(
     });
 
     revalidatePath("/dashboard/leads");
+    revalidatePath("/dashboard/saved");
     return ok(undefined, "Tag added.");
   } catch (error) {
     return fail(messageOf(error));
@@ -306,8 +334,15 @@ export async function removeTagAction(
 
   if (!leadId || !name) return fail("Lead and tag name are required.");
 
+  const unlocked = await prisma.leadUnlock.findUnique({
+    where: { leadId_userId: { leadId, userId: user.id } },
+    select: { id: true },
+  });
+  if (!unlocked) return fail("Unlock this lead before managing tags.");
+
   await prisma.leadTag.deleteMany({ where: { leadId, userId: user.id, name } });
   revalidatePath("/dashboard/leads");
+  revalidatePath("/dashboard/saved");
   return ok(undefined, "Tag removed.");
 }
 
@@ -321,8 +356,15 @@ export async function addNoteAction(
 
   if (!leadId || !body) return fail("Lead and note text are required.");
 
+  const unlocked = await prisma.leadUnlock.findUnique({
+    where: { leadId_userId: { leadId, userId: user.id } },
+    select: { id: true },
+  });
+  if (!unlocked) return fail("Unlock this lead before adding notes.");
+
   await prisma.leadNote.create({ data: { leadId, userId: user.id, body } });
   revalidatePath("/dashboard/leads");
+  revalidatePath("/dashboard/saved");
   return ok(undefined, "Note added.");
 }
 
@@ -398,7 +440,15 @@ export async function explainScoreAction(
     },
   });
 
-  if (!score) return fail("This lead has not been scored against that ICP yet.");
+  if (!score || score.icp.userId !== user.id) {
+    return fail("This lead has not been scored against that ICP yet.");
+  }
+
+  const unlocked = await prisma.leadUnlock.findUnique({
+    where: { leadId_userId: { leadId, userId: user.id } },
+    select: { id: true },
+  });
+  if (!unlocked) return fail("Unlock this lead before explaining its score.");
 
   const criteria = Array.isArray(score.breakdown)
     ? []

@@ -27,11 +27,14 @@ export default async function AdminCategoriesPage() {
     <>
       <PageHeader
         title="Categories"
-        description="Group companies so leads can be filtered and reported on."
+        description="Organize companies into segments so leads can be filtered, targeted, and reported on cleanly."
         actions={<CreateCategoryTrigger />}
       />
 
-      <Card>
+      <Card
+        title="All categories"
+        description={`${rows.length} configured ${rows.length === 1 ? "category" : "categories"}`}
+      >
         <CategoriesTable categories={rows} />
       </Card>
     </>

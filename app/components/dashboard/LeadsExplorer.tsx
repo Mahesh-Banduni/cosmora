@@ -17,11 +17,22 @@ import {
   StickyNote,
   Plus,
   Tag,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { Badge, EmptyState } from "@/app/components/dashboard/Card";
 import Button from "@/app/components/ui/store/Button";
 import Input from "@/app/components/ui/store/Input";
 import SearchInput from "@/app/components/ui/store/SearchInput";
+import Pagination from "@/app/components/ui/store/Pagination";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/app/components/ui/store/Table";
 import {
   Select,
   SelectContent,
@@ -44,6 +55,7 @@ import type { ActionResult } from "@/lib/action-result";
 export type LeadRow = {
   id: string;
   availability: "HIDDEN" | "PREVIEW" | "UNLOCKED";
+  isUnlocked: boolean;
   status: string;
   company: {
     id: string;
@@ -118,11 +130,19 @@ export function LeadsExplorer({
   credits,
   query,
   filter,
+  page = 1,
+  totalPages = 1,
+  totalResults = leads.length,
+  basePath = "/dashboard/leads",
 }: {
   leads: LeadRow[];
   credits: number;
   query: string;
   filter: string;
+  page?: number;
+  totalPages?: number;
+  totalResults?: number;
+  basePath?: string;
 }) {
   const router = useRouter();
   const [search, setSearch] = useState(query);
@@ -132,7 +152,7 @@ export function LeadsExplorer({
     const params = new URLSearchParams();
     if (search.trim()) params.set("q", search.trim());
     if (status && status !== "ALL") params.set("status", status);
-    router.push(`/dashboard/leads?${params.toString()}`);
+    router.push(`${basePath}?${params.toString()}`);
   }
 
   return (
@@ -157,7 +177,8 @@ export function LeadsExplorer({
             onChange={(event) => setSearch(event.target.value)}
             onClear={() => {
               setSearch("");
-              router.push("/dashboard/leads");
+              setStatus("ALL");
+              router.push(basePath);
             }}
             placeholder="Company, industry, country, contact…"
           />
@@ -170,20 +191,26 @@ export function LeadsExplorer({
           >
             Status
           </label>
-                    <Select value={status} onValueChange={setStatus}>
-                      <SelectTrigger id="status-filter" className="h-12 w-full rounded-xl px-4 text-sm">
-                        <SelectValue />
-                      </SelectTrigger>
+          <Select value={status} onValueChange={(value: string) => {
+            setStatus(value);
+            const params = new URLSearchParams();
+            if (search.trim()) params.set("q", search.trim());
+            if (value && value !== "ALL") params.set("status", value);
+            router.push(`${basePath}?${params.toString()}`);
+          }}>
+            <SelectTrigger id="status-filter" className="h-12 w-full rounded-xl px-4 text-sm">
+              <SelectValue />
+            </SelectTrigger>
 
-                      <SelectContent>
-                        <SelectItem value="ALL">All statuses</SelectItem>
-                        {statusOptions.map((option) => (
-                          <SelectItem key={option} value={option}>
-                            {option.replace("_", " ")}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+            <SelectContent>
+              <SelectItem value="ALL">All statuses</SelectItem>
+              {statusOptions.map((option) => (
+                <SelectItem key={option} value={option}>
+                  {option.replace("_", " ")}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         <SubmitButton pendingLabel="Loading…" variant="outline">
@@ -193,7 +220,7 @@ export function LeadsExplorer({
 
       <div className="flex items-center justify-between gap-scale-sm-3">
         <span className="para-text-xs text-[var(--text-muted)]">
-          {leads.length} leads · {credits} credits available
+          {totalResults} leads · {credits} credits available
         </span>
       </div>
 
@@ -203,23 +230,86 @@ export function LeadsExplorer({
           description="Run an ICP match to populate your lead list, or adjust your filters."
           icon={<Building2 size={20} />}
         />
-      ) : (
-        <ul className="flex flex-col gap-scale-md-4">
-          {leads.map((lead) => (
-            <LeadCard key={lead.id} lead={lead} />
-          ))}
-        </ul>
-      )}
+      ) : <LeadsTable leads={leads} />}
+      <Pagination
+        currentPage={page}
+        totalPages={totalPages}
+        totalResults={totalResults}
+        onPageChange={(nextPage) => {
+          const params = new URLSearchParams();
+          if (search.trim()) params.set("q", search.trim());
+          if (status && status !== "ALL") params.set("status", status);
+          params.set("page", String(nextPage));
+          router.push(`${basePath}?${params.toString()}`);
+        }}
+      />
     </div>
+  );
+}
+
+function LeadsTable({ leads }: { leads: LeadRow[] }) {
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Company</TableHead>
+          <TableHead>Primary contact</TableHead>
+          <TableHead>Match</TableHead>
+          <TableHead>Status</TableHead>
+          <TableHead className="text-right">Actions</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>{leads.map((lead) => <LeadTableRow key={lead.id} lead={lead} />)}</TableBody>
+    </Table>
+  );
+}
+
+function LeadTableRow({ lead }: { lead: LeadRow }) {
+  const [expanded, setExpanded] = useState(false);
+  const isUnlocked = lead.isUnlocked;
+  const statusTone = lead.status === "CONVERTED" ? "success" : lead.status === "DO_NOT_CONTACT" || lead.status === "UNQUALIFIED" ? "danger" : "neutral";
+
+  return (
+    <>
+      <TableRow>
+        <TableCell><div className="flex min-w-[170px] flex-col gap-1">
+          <span className="font-semibold text-[var(--text-primary)]">{lead.company.name}</span>
+          <span className="max-w-[260px] truncate text-xs text-[var(--text-muted)]">{[lead.company.industry, [lead.company.city, lead.company.country].filter(Boolean).join(", ")].filter(Boolean).join(" · ") || lead.company.domain || "Company details"}</span>
+          {lead.icpName ? <span className="text-[11px] text-[var(--text-muted)]">ICP: {lead.icpName}</span> : null}
+        </div></TableCell>
+        <TableCell><div className="flex min-w-[150px] flex-col gap-1">
+          {isUnlocked && lead.contact ? <><span className="font-medium text-[var(--text-primary)]">{lead.contact.firstName} {lead.contact.lastName}</span><a className="max-w-[200px] truncate text-xs text-[var(--text-secondary)] hover:underline" href={`mailto:${lead.contact.email}`}>{lead.contact.email}</a></> : lead.contactPreview ? <><span className="text-[var(--text-primary)]">{lead.contactPreview.name}</span><span className="text-xs text-[var(--text-muted)]">{lead.contactPreview.jobTitle ?? "Contact preview"}</span></> : <span className="text-xs text-[var(--text-muted)]">Unlock to view</span>}
+        </div></TableCell>
+        <TableCell>{lead.score !== null ? <Badge tone={lead.score >= 75 ? "success" : lead.score >= 50 ? "warning" : "neutral"}>{lead.score}/100</Badge> : <span className="text-xs text-[var(--text-muted)]">—</span>}</TableCell>
+        <TableCell><Badge tone={statusTone}>{lead.status.replace("_", " ")}</Badge></TableCell>
+        <TableCell><div className="flex min-w-max items-center justify-end gap-2">
+          {!isUnlocked ? <UnlockButton leadId={lead.id} /> : null}
+          <LeadActions lead={lead} isUnlocked={isUnlocked} />
+          <Button type="button" variant="ghost" className="h-9 px-2" aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} details for ${lead.company.name}`} onClick={() => setExpanded((value) => !value)}>
+            {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}<span className="sr-only">Details</span>
+          </Button>
+        </div></TableCell>
+      </TableRow>
+      {expanded ? <TableRow><TableCell colSpan={5} className="bg-[var(--muted)]">
+        <div className="flex flex-col gap-4 py-2">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div><p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Company size</p><p className="text-sm text-[var(--text-secondary)]">{lead.company.employeeCount !== null ? `${lead.company.employeeCount.toLocaleString()} employees` : "Not available"}</p></div>
+            <div><p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Website</p>{lead.company.website || lead.company.domain ? <a className="break-all text-sm text-[var(--text-secondary)] underline" href={lead.company.website ?? `https://${lead.company.domain}`} target="_blank" rel="noreferrer">{lead.company.domain ?? lead.company.website}</a> : <p className="text-sm text-[var(--text-secondary)]">Not available</p>}</div>
+            <div><p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Matched criteria</p><div className="flex flex-wrap gap-1.5">{lead.matchedCriteria.length ? lead.matchedCriteria.map((item) => <Badge key={item}>{item}</Badge>) : <span className="text-sm text-[var(--text-secondary)]">No criteria detail</span>}</div></div>
+          </div>
+          {isUnlocked && lead.contact ? <><ContactDetails lead={lead} /><LeadWorkspace lead={lead} /></> : <p className="text-sm text-[var(--text-secondary)]">Unlock this lead to access full contact information, tags, notes, and status controls.</p>}
+        </div>
+      </TableCell></TableRow> : null}
+    </>
   );
 }
 
 function LeadCard({ lead }: { lead: LeadRow }) {
   const router = useRouter();
-  const isUnlocked = lead.availability === "UNLOCKED" || Boolean(lead.contact);
+  const isUnlocked = lead.isUnlocked;
 
   return (
-    <li className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-scale-md-5">
+    <li className="dashboard-subpanel rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4 sm:p-5 lg:p-6">
       <div className="flex flex-col gap-scale-md-4">
         <div className="flex flex-wrap items-start justify-between gap-scale-sm-4">
           <div className="flex min-w-0 flex-col gap-scale-sm-2">
@@ -288,7 +378,7 @@ function LeadCard({ lead }: { lead: LeadRow }) {
         {isUnlocked && lead.contact ? (
           <ContactDetails lead={lead} />
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-scale-sm-3 rounded-xl border border-dashed border-[var(--border)] bg-[var(--muted)] px-scale-md-4 py-scale-md-3">
+          <div className="dashboard-subpanel flex flex-wrap items-center justify-between gap-scale-sm-3 rounded-xl border border-dashed border-[var(--border)] bg-[var(--muted)] px-4 py-3 sm:px-5">
             <p className="para-text-xs text-[var(--text-secondary)]">
               Contact details are hidden. Unlock this lead to see the full record and
               contact it from a campaign.
@@ -371,7 +461,7 @@ function ContactDetails({ lead }: { lead: LeadRow }) {
   const contact = lead.contact!;
 
   return (
-    <div className="flex flex-col gap-scale-sm-4 rounded-xl border border-[var(--border)] bg-[var(--muted)] p-scale-md-4">
+    <div className="dashboard-subpanel flex flex-col gap-scale-sm-4 rounded-xl border border-[var(--border)] bg-[var(--muted)] p-4 sm:p-5">
       <div className="flex flex-col gap-scale-sm-3">
         <p className="para-text-xs uppercase tracking-wider text-[var(--text-muted)]">
           Primary contact
@@ -438,25 +528,25 @@ function LeadWorkspace({ lead }: { lead: LeadRow }) {
             >
               Lead status
             </label>
-                    <Select
-                      name="status"
-                      defaultValue={lead.status}
-                      onValueChange={() => statusFormRef.current?.requestSubmit()}
-                    >
-                      <SelectTrigger id={`status-${lead.id}`} className="h-10 rounded-lg px-3 text-sm">
-                        <SelectValue />
-                      </SelectTrigger>
+            <Select
+              name="status"
+              defaultValue={lead.status}
+              onValueChange={() => statusFormRef.current?.requestSubmit()}
+            >
+              <SelectTrigger id={`status-${lead.id}`} className="h-10 rounded-lg px-3 text-sm">
+                <SelectValue />
+              </SelectTrigger>
 
-                      <SelectContent>
-                        {statusOptions.map((option) => (
-                          <SelectItem key={option} value={option}>
-                            {option.replace("_", " ")}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </form>
+              <SelectContent>
+                {statusOptions.map((option) => (
+                  <SelectItem key={option} value={option}>
+                    {option.replace("_", " ")}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </form>
 
         {lead.icpId ? <ScoreExplainer lead={lead} /> : null}
       </div>
@@ -518,14 +608,14 @@ function TagManager({ lead }: { lead: LeadRow }) {
   );
 
   useOnChange(addState, () => {
-      if (!addState?.ok) return;
-      setName("");
-      router.refresh();
-    });
+    if (!addState?.ok) return;
+    setName("");
+    router.refresh();
+  });
 
-    useOnChange(removeState, () => {
-      if (removeState?.ok) router.refresh();
-    });
+  useOnChange(removeState, () => {
+    if (removeState?.ok) router.refresh();
+  });
 
   return (
     <div className="flex flex-col gap-scale-sm-3">
@@ -595,14 +685,14 @@ function NoteManager({ lead }: { lead: LeadRow }) {
   );
 
   useOnChange(addState, () => {
-      if (!addState?.ok) return;
-      setBody("");
-      router.refresh();
-    });
+    if (!addState?.ok) return;
+    setBody("");
+    router.refresh();
+  });
 
-    useOnChange(removeState, () => {
-      if (removeState?.ok) router.refresh();
-    });
+  useOnChange(removeState, () => {
+    if (removeState?.ok) router.refresh();
+  });
 
   return (
     <div className="flex flex-col gap-scale-sm-3">
@@ -616,7 +706,7 @@ function NoteManager({ lead }: { lead: LeadRow }) {
           {lead.notes.map((note) => (
             <li
               key={note.id}
-              className="flex items-start justify-between gap-scale-sm-3 rounded-lg border border-[var(--border)] bg-[var(--muted)] px-scale-sm-3 py-scale-sm-2.5"
+              className="dashboard-subpanel flex items-start justify-between gap-scale-sm-3 rounded-lg border border-[var(--border)] bg-[var(--muted)] px-3 py-2.5"
             >
               <p className="para-text-xs text-[var(--text-secondary)]">{note.body}</p>
               <form action={removeAction}>
